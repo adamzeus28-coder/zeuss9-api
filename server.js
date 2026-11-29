@@ -1,9 +1,8 @@
 const express = require("express");
 
-// Bảo vệ: fetch chỉ có sẵn từ Node.js 18 trở lên
 if (typeof fetch !== "function") {
   console.error(
-    "[LỖI] Node.js của bạn quá cũ (cần >= 18 vì server dùng fetch). Hãy nâng cấp Node.js rồi chạy lại."
+    "[LOI] Node.js cua ban qua cu (can >= 18 vi server dung fetch). Hay nang cap Node.js roi chay lai."
   );
   process.exit(1);
 }
@@ -43,7 +42,7 @@ const ZEUSS_META = {
   brand: "ZeusS",
   admin: "@cskhzeuss9",
   hometown: "HA NOI",
-  address: "Thành phố HÀ NỘI",
+  address: "Thanh pho HA NOI",
   channels: {
     shareToolFree: "https://t.me/sharedofreejoyboy",
     chatChannel: "https://t.me/hethongjoyboy36",
@@ -64,10 +63,9 @@ const SESSIONS_CACHE_FILE = path.join(DATA_DIR, "sessions_cache.json");
 const MAX_HISTORY = 2000;
 const VIEW_LIMIT = 50;
 
-const toLabel = (r) => (r === "TAI" ? "tài" : "xỉu");
+const toLabel = (r) => (r === "TAI" ? "tai" : "xiu");
 const opp = (r) => (r === "TAI" ? "XIU" : "TAI");
 
-// ═══════════════ XỬ LÝ LỖI TRÁNH CRASH ═══════════════
 process.on("uncaughtException", (err) =>
   console.error("[Uncaught Exception]", err.message)
 );
@@ -75,7 +73,6 @@ process.on("unhandledRejection", (reason) =>
   console.error("[Unhandled Rejection]", reason)
 );
 
-// ═══════════════ CHUẨN HÓA DỮ LIỆU PHIÊN TỪ LỊCH SỬ ═══════════════
 function extractDiceArray(s) {
   if (!s) return null;
   const raw = s.dices || s.dice || s.xucxac || null;
@@ -98,8 +95,8 @@ function normalizeResult(s, diceArr) {
   const raw = String(
     s.resultTruyenThong || s.result || s.ketQua || s.kq || ""
   ).toUpperCase();
-  if (raw === "TAI" || raw === "TÀI" || raw === "T") return "TAI";
-  if (raw === "XIU" || raw === "XỈU" || raw === "X") return "XIU";
+  if (raw === "TAI" || raw === "TAI" || raw === "TÀI" || raw === "T") return "TAI";
+  if (raw === "XIU" || raw === "XIU" || raw === "XỈU" || raw === "X") return "XIU";
 
   if (Array.isArray(diceArr) && diceArr.length === 3) {
     const sum = diceArr.reduce((a, b) => a + b, 0);
@@ -141,7 +138,6 @@ function pointOf(s) {
   return s.point != null ? Number(s.point) : null;
 }
 
-// ═══════════════ BỘ NHỚ LƯU TRỮ PHIÊN DÀI HẠN ═══════════════
 let sessionArchive = [];
 
 function loadSessionsCache() {
@@ -185,7 +181,6 @@ function mergeSessions(newList) {
   return sessionArchive;
 }
 
-// ═══════════════ LẤY DỮ LIỆU TỰ ĐỘNG BẰNG FETCH ═══════════════
 let lastFetchError = null;
 
 async function fetchSessions() {
@@ -216,7 +211,7 @@ async function fetchSessions() {
         return mergeSessions(normalized);
       }
       lastErr = new Error(
-        "API trả về không có list phiên: " + JSON.stringify(data).slice(0, 200)
+        "API tra ve khong co list phien: " + JSON.stringify(data).slice(0, 200)
       );
     } catch (e) {
       lastErr = e;
@@ -224,10 +219,9 @@ async function fetchSessions() {
     lastFetchError = lastErr ? lastErr.message : String(lastErr);
     await new Promise((r) => setTimeout(r, 1500));
   }
-  throw lastErr || new Error("Không lấy được dữ liệu từ API sàn");
+  throw lastErr || new Error("Khong lay duoc du lieu tu API san");
 }
 
-// ═══════════════ PHÂN TÍCH LỊCH SỬ & THUẬT TOÁN v8.1 ═══════════════
 function runsOf(history) {
   if (!Array.isArray(history) || history.length === 0) return [];
   const rs = [];
@@ -283,10 +277,10 @@ function analyzeZeussHistory(history) {
     return {
       pick: "TAI",
       confidence: 50,
-      theCau: `Đang nạp lịch sử (${n}/15 phiên)`,
-      khuyenNghi: "QUAN SÁT - CHỜ NHỊP",
+      theCau: `Dang nap lich su (${n}/15 phien)`,
+      khuyenNghi: "QUAN SAT - CHO NHIP",
       shouldBet: false,
-      reason: "Cần tối thiểu 15 phiên lịch sử để phân tích cầu & hồi quy",
+      reason: "Can toi thieu 15 phien lich su de phan tich cau & hoi quy",
       historySummary: summarizeHistory(history),
     };
   }
@@ -301,34 +295,32 @@ function analyzeZeussHistory(history) {
   const K = summary.streakLen;
   const flips10 = summary.flips10;
 
-  // Lớp 0: Bão 3 mặt đồng chất -> đứng ngoài quan sát
   if (isTriple) {
     return {
       pick: curRes,
       confidence: 50,
-      theCau: `Bão đồng chất ${dices.join("-")} (nhịp sốc)`,
-      khuyenNghi: "QUAN SÁT - CHỜ NHỊP",
+      theCau: `Bao dong chat ${dices.join("-")} (nhip soc)`,
+      khuyenNghi: "QUAN SAT - CHO NHIP",
       shouldBet: false,
-      reason: "Vừa xuất hiện bão 3 mặt giống nhau -> nghỉ 1 phiên chờ ổn định lịch sử",
+      reason:
+        "Vua xuat hien bao 3 mat giong nhau -> nghi 1 phien cho on dinh lich su",
       historySummary: summary,
     };
   }
 
-  // Lớp 1: Cầu băm (>=6/10 phiên đảo chiều) -> theo nhịp phiên vừa xổ
   if (flips10 >= 6) {
     const conf = Math.min(72, 63 + (flips10 - 6) * 2);
     return {
       pick: curRes,
       confidence: conf,
-      theCau: `Cầu băm ${flips10}/10 đảo (${summary.last10Text}) -> theo nhịp`,
-      khuyenNghi: "ĐẸP - NÊN VÀO",
+      theCau: `Cau bam ${flips10}/10 dao (${summary.last10Text}) -> theo nhip`,
+      khuyenNghi: "DEP - NEN VAO",
       shouldBet: true,
-      reason: `Lịch sử 10 phiên có ${flips10}/10 lần đảo chiều -> ưu tiên theo nhịp phiên vừa xổ`,
+      reason: `Lich su 10 phien co ${flips10}/10 lan dao chieu -> uu tien theo nhip phien vua xo`,
       historySummary: summary,
     };
   }
 
-  // Lớp 1.5: Tự học khuôn cầu từ kho lịch sử khi đủ mẫu dày (>=15 mẫu)
   if (n >= 60) {
     const sigMap = {};
     for (let i = 30; i < n; i++) {
@@ -355,10 +347,10 @@ function analyzeZeussHistory(history) {
         return {
           pick: curRes,
           confidence: Math.round(50 + 25 * pTiep),
-          theCau: `Khuôn lịch sử [${curSig}] -> tiếp (${s.tiep}/${s.tiep + s.nguoc})`,
-          khuyenNghi: "ĐẸP - NÊN VÀO",
+          theCau: `Khuon lich su [${curSig}] -> tiep (${s.tiep}/${s.tiep + s.nguoc})`,
+          khuyenNghi: "DEP - NEN VAO",
           shouldBet: true,
-          reason: `Khuôn [${curSig}] trong lịch sử tiếp diễn ${s.tiep}/${s.tiep + s.nguoc} lần -> THEO`,
+          reason: `Khuon [${curSig}] trong lich su tiep dien ${s.tiep}/${s.tiep + s.nguoc} lan -> THEO`,
           historySummary: summary,
         };
       }
@@ -366,46 +358,43 @@ function analyzeZeussHistory(history) {
         return {
           pick: oppRes,
           confidence: Math.round(50 + 25 * (1 - pTiep)),
-          theCau: `Khuôn lịch sử [${curSig}] -> bẻ (${s.nguoc}/${s.tiep + s.nguoc})`,
-          khuyenNghi: "ĐẸP - NÊN VÀO",
+          theCau: `Khuon lich su [${curSig}] -> be (${s.nguoc}/${s.tiep + s.nguoc})`,
+          khuyenNghi: "DEP - NEN VAO",
           shouldBet: true,
-          reason: `Khuôn [${curSig}] trong lịch sử gãy ${s.nguoc}/${s.tiep + s.nguoc} lần -> BẺ`,
+          reason: `Khuon [${curSig}] trong lich su gay ${s.nguoc}/${s.tiep + s.nguoc} lan -> BE`,
           historySummary: summary,
         };
       }
     }
   }
 
-  // Lớp 2: Bệt streak >= 4 -> bẻ đón nhịp gãy
   if (K >= 4) {
     return {
       pick: oppRes,
       confidence: Math.min(70, 62 + (K - 4) * 2),
-      theCau: `Bẻ bệt ${toLabel(curRes)} nhịp ${K + 1} (${summary.ratio10})`,
-      khuyenNghi: "ĐẸP - NÊN VÀO",
+      theCau: `Be bet ${toLabel(curRes)} nhip ${K + 1} (${summary.ratio10})`,
+      khuyenNghi: "DEP - NEN VAO",
       shouldBet: true,
-      reason: `Chuỗi bệt ${toLabel(curRes)} đang dài ${K} phiên trong lịch sử -> ưu tiên BẺ`,
+      reason: `Chuoi bet ${toLabel(curRes)} dang dai ${K} phien trong lich su -> uu tien BE`,
       historySummary: summary,
     };
   }
 
-  // Lớp 3: Hồi quy trung bình (Mean Reversion) theo lịch sử 10 phiên
   const countTai = summary.tai10;
   const skew = Math.abs(countTai - 5);
   const mrPick = countTai >= 5 ? "XIU" : "TAI";
-  const mrSide = countTai >= 5 ? "xỉu" : "tài";
+  const mrSide = countTai >= 5 ? "xiu" : "tai";
   return {
     pick: mrPick,
     confidence: Math.min(68, 61 + skew),
-    theCau: `Hồi quy lịch sử ${summary.ratio10} -> nghiêng ${mrSide}`,
-    khuyenNghi: "ĐẸP - NÊN VÀO",
+    theCau: `Hoi quy lich su ${summary.ratio10} -> nghieng ${mrSide}`,
+    khuyenNghi: "DEP - NEN VAO",
     shouldBet: true,
-    reason: `Lịch sử 10 phiên (${summary.ratio10}, 20 phiên ${summary.ratio20}) -> hồi quy về cân bằng`,
+    reason: `Lich su 10 phien (${summary.ratio10}, 20 phien ${summary.ratio20}) -> hoi quy ve can bang`,
     historySummary: summary,
   };
 }
 
-// ═══════════════ QUẢN LÝ VỐN KỶ LUẬT (MAX 2 TAY & COOLDOWN) ═══════════════
 const CAPITAL_CONFIG = {
   BASE_BET: 1,
   RECOVERY_BET: 2,
@@ -420,7 +409,6 @@ let capitalState = {
   netUnits: 0,
 };
 
-// ═══════════════ LỊCH SỬ DỰ ĐOÁN & THỐNG KÊ ═══════════════
 let predictHistory = [];
 
 function loadHistory() {
@@ -434,9 +422,6 @@ function loadHistory() {
           parsed.length > 0 &&
           parsed[0]._algoVersion === ALGO_VERSION;
         if (forceReset || !sameVersion) {
-          console.log(
-            `[ZeusS] Làm mới lịch sử dự đoán cho thuật toán ${ALGO_VERSION}`
-          );
           try {
             fs.unlinkSync(HISTORY_FILE);
           } catch (e) {}
@@ -487,28 +472,28 @@ function settleHistory(list) {
 
         if (capitalState.inCooldown > 0) {
           capitalState.inCooldown--;
-          h.Trang_thai_von = `COOLDOWN (còn ${capitalState.inCooldown} phiên)`;
-        } else if (h.Khuyen_nghi && h.Khuyen_nghi.includes("NÊN VÀO")) {
+          h.Trang_thai_von = `COOLDOWN (con ${capitalState.inCooldown} phien)`;
+        } else if (h.Khuyen_nghi && h.Khuyen_nghi.includes("NEN VAO")) {
           if (h.Dung) {
             capitalState.netUnits += stake || CAPITAL_CONFIG.BASE_BET;
-            h.Trang_thai_von = `TAY ${capitalState.currentStep} -> THẮNG ✅ (+${stake || CAPITAL_CONFIG.BASE_BET}u)`;
+            h.Trang_thai_von = `TAY ${capitalState.currentStep} -> THANG (+${stake || CAPITAL_CONFIG.BASE_BET}u)`;
             capitalState.currentStep = 1;
             capitalState.consecutiveLosses = 0;
           } else {
             capitalState.netUnits -= stake || CAPITAL_CONFIG.BASE_BET;
             capitalState.consecutiveLosses++;
             if (capitalState.currentStep === 1) {
-              h.Trang_thai_von = `TAY 1 -> THUA ❌ (-${stake || CAPITAL_CONFIG.BASE_BET}u, chuyển Tay 2)`;
+              h.Trang_thai_von = `TAY 1 -> THUA (-${stake || CAPITAL_CONFIG.BASE_BET}u, chuyen Tay 2)`;
               capitalState.currentStep = 2;
             } else {
-              h.Trang_thai_von = `TAY 2 -> THUA ❌ (-${stake || CAPITAL_CONFIG.RECOVERY_BET}u, CẮT LỖ -> COOLDOWN)`;
+              h.Trang_thai_von = `TAY 2 -> THUA (-${stake || CAPITAL_CONFIG.RECOVERY_BET}u, CAT LO -> COOLDOWN)`;
               capitalState.currentStep = 1;
               capitalState.inCooldown = CAPITAL_CONFIG.COOLDOWN_ROUNDS;
               capitalState.consecutiveLosses = 0;
             }
           }
         } else {
-          h.Trang_thai_von = "QUAN SÁT (Không đặt cược)";
+          h.Trang_thai_von = "QUAN SAT (Khong dat cuoc)";
         }
       }
     }
@@ -525,9 +510,6 @@ function settleHistory(list) {
 function bootstrapHistoryIfEmpty(sessions) {
   if (predictHistory.length > 5 || !sessions || sessions.length < 20) return;
 
-  console.log(
-    `[ZeusS] Đang kiểm định ${sessions.length} phiên lịch sử với ${ALGO_VERSION}...`
-  );
   predictHistory = [];
   capitalState = {
     currentStep: 1,
@@ -548,7 +530,7 @@ function bootstrapHistoryIfEmpty(sessions) {
 
     if (capitalState.inCooldown > 0) {
       capitalState.inCooldown--;
-      khuyenNghi = `COOLDOWN (${capitalState.inCooldown} phiên)`;
+      khuyenNghi = `COOLDOWN (${capitalState.inCooldown} phien)`;
       nenDanh = false;
     }
 
@@ -578,17 +560,17 @@ function bootstrapHistoryIfEmpty(sessions) {
     if (nenDanh) {
       if (entry.Dung) {
         capitalState.netUnits += mucCuoc;
-        entry.Trang_thai_von = `TAY ${tayVon} -> THẮNG ✅ (+${mucCuoc}u)`;
+        entry.Trang_thai_von = `TAY ${tayVon} -> THANG (+${mucCuoc}u)`;
         capitalState.currentStep = 1;
         capitalState.consecutiveLosses = 0;
       } else {
         capitalState.netUnits -= mucCuoc;
         capitalState.consecutiveLosses++;
         if (capitalState.currentStep === 1) {
-          entry.Trang_thai_von = `TAY 1 -> THUA ❌ (-${mucCuoc}u, chuyển Tay 2)`;
+          entry.Trang_thai_von = `TAY 1 -> THUA (-${mucCuoc}u, chuyen Tay 2)`;
           capitalState.currentStep = 2;
         } else {
-          entry.Trang_thai_von = `TAY 2 -> THUA ❌ (-${mucCuoc}u, CẮT LỖ -> COOLDOWN)`;
+          entry.Trang_thai_von = `TAY 2 -> THUA (-${mucCuoc}u, CAT LO -> COOLDOWN)`;
           capitalState.currentStep = 1;
           capitalState.inCooldown = CAPITAL_CONFIG.COOLDOWN_ROUNDS;
           capitalState.consecutiveLosses = 0;
@@ -597,16 +579,13 @@ function bootstrapHistoryIfEmpty(sessions) {
     } else {
       entry.Trang_thai_von =
         capitalState.inCooldown > 0
-          ? `COOLDOWN (${capitalState.inCooldown} phiên)`
-          : "QUAN SÁT (Không đặt cược)";
+          ? `COOLDOWN (${capitalState.inCooldown} phien)`
+          : "QUAN SAT (Khong dat cuoc)";
     }
 
     predictHistory.push(entry);
   }
   saveHistory();
-  console.log(
-    `[ZeusS] Kiểm định xong ${predictHistory.length} phiên. Winrate: ${getStats().Ti_le_thang_thuc_te} | Lãi/lỗ: ${capitalState.netUnits >= 0 ? "+" : ""}${capitalState.netUnits}u`
-  );
 }
 
 function getStats() {
@@ -614,7 +593,7 @@ function getStats() {
   const betSettled = settled.filter(
     (h) =>
       h.Nen_danh === true ||
-      (h.Khuyen_nghi && h.Khuyen_nghi.includes("NÊN VÀO"))
+      (h.Khuyen_nghi && h.Khuyen_nghi.includes("NEN VAO"))
   );
   let wBet = 0,
     lBet = 0,
@@ -651,7 +630,7 @@ function getStats() {
     Ky_luat_von: {
       Tay_hien_tai:
         capitalState.inCooldown > 0
-          ? "COOLDOWN (Khóa cược)"
+          ? "COOLDOWN (Khoa cuoc)"
           : `Tay ${capitalState.currentStep}`,
       Dang_cooldown: capitalState.inCooldown > 0,
       Phien_cooldown_con_lai: capitalState.inCooldown,
@@ -667,19 +646,17 @@ function getHistoryList() {
     .map((h) => {
       const isBet =
         h.Nen_danh === true ||
-        (h.Khuyen_nghi && h.Khuyen_nghi.includes("NÊN VÀO"));
-      const icon = h.Dung ? "✅" : "❌";
-      const tag = isBet ? `[ĐÁNH TAY ${h.Tay_von || 1}]` : "[QUAN SÁT]";
-      return `${tag} Phiên: ${h.Phien} - dự đoán: ${toLabel(h.Du_doan)} ${icon} (${h.Do_tin_cay}% - ${h.The_cau})`;
+        (h.Khuyen_nghi && h.Khuyen_nghi.includes("NEN VAO"));
+      const mark = h.Dung ? "THANG" : "THUA";
+      const tag = isBet ? `[TAY ${h.Tay_von || 1}]` : "[QUAN SAT]";
+      return `${tag} Phien ${h.Phien}: ${toLabel(h.Du_doan)} - ${mark} (${h.Do_tin_cay}% - ${h.The_cau})`;
     });
 }
 
-// ═══════════════ HÀM RESET TOÀN DIỆN DỮ LIỆU ═══════════════
 let latestState = null;
 let isPredicting = false;
 
 async function resetAllData() {
-  console.log("[ZeusS] Reset toàn bộ lịch sử dự đoán và trạng thái vốn...");
   predictHistory = [];
   capitalState = {
     currentStep: 1,
@@ -700,7 +677,6 @@ async function resetAllData() {
   return getStats();
 }
 
-// ═══════════════ TIẾN TRÌNH DỰ ĐOÁN TỰ ĐỘNG ═══════════════
 async function runAutoPredict() {
   if (isPredicting) return;
   isPredicting = true;
@@ -720,7 +696,7 @@ async function runAutoPredict() {
       let nenDanh = decision.shouldBet;
 
       if (capitalState.inCooldown > 0) {
-        khuyenNghi = `COOLDOWN (${capitalState.inCooldown} phiên)`;
+        khuyenNghi = `COOLDOWN (${capitalState.inCooldown} phien)`;
         nenDanh = false;
       }
 
@@ -748,17 +724,6 @@ async function runAutoPredict() {
       };
       predictHistory.push(entry);
       saveHistory();
-
-      console.log(`\n======================================================`);
-      console.log(
-        `[ZeusS | PHIÊN #${nextSessionId}] -> ${toLabel(decision.pick).toUpperCase()} (${decision.confidence}%)`
-      );
-      console.log(
-        `[KHUYẾN NGHỊ] ${khuyenNghi} | [VỐN] Tay ${capitalState.currentStep}`
-      );
-      console.log(`[THẾ CẦU] ${decision.theCau}`);
-      console.log(`[LÝ GIẢI] ${decision.reason}`);
-      console.log(`======================================================\n`);
     }
 
     latestState = {
@@ -774,19 +739,18 @@ async function runAutoPredict() {
   }
 }
 
-// ═══════════════ ĐỊNH DẠNG ĐẦU RA ═══════════════
 function buildResponseData() {
   if (!latestState) {
     return {
       Brand: ZEUSS_META,
       Phien: 0,
-      ket_qua: "đang tải...",
+      ket_qua: "dang tai...",
       Xuc_xac: "?-?-?",
       Phien_hien_tai: 0,
-      Du_doan: "đang phân tích...",
+      Du_doan: "dang phan tich...",
       Do_tin_cay: "0%",
-      The_cau: "Đang nạp lịch sử...",
-      Khuyen_nghi: "QUAN SÁT - CHỜ NHỊP",
+      The_cau: "Dang nap lich su...",
+      Khuyen_nghi: "QUAN SAT - CHO NHIP",
       Thong_ke: {
         Ti_le_thang_thuc_te: "0%",
         Chuoi_thang_cao_nhat: 0,
@@ -797,7 +761,7 @@ function buildResponseData() {
       Ky_luat_von: { Tay_hien_tai: "Tay 1", Dang_cooldown: false },
       Lich_su: [],
       Loi_ket_noi: lastFetchError
-        ? `KHÔNG LẤY ĐƯỢC DỮ LIỆU SÀN: ${lastFetchError}`
+        ? `KHONG LAY DUOC DU LIEU SAN: ${lastFetchError}`
         : null,
     };
   }
@@ -814,8 +778,8 @@ function buildResponseData() {
     Phien_hien_tai: entry.Phien,
     Du_doan: toLabel(entry.Du_doan),
     Do_tin_cay: `${entry.Do_tin_cay}%`,
-    The_cau: entry.The_cau || "Đang phân tích",
-    Khuyen_nghi: entry.Khuyen_nghi || "QUAN SÁT",
+    The_cau: entry.The_cau || "Dang phan tich",
+    Khuyen_nghi: entry.Khuyen_nghi || "QUAN SAT",
     Nen_danh: entry.Nen_danh,
     Tay_von: entry.Tay_von || 1,
     Ly_do: entry.Ly_do || "",
@@ -849,214 +813,168 @@ function buildResponseData() {
 function formatTextOutput(data) {
   const lines = [
     `Brand: ${ZEUSS_META.brand} (${ZEUSS_META.admin})`,
-    "",
     `Phien: ${data.Phien}`,
-    "",
     `ket_qua: ${data.ket_qua}`,
-    "",
-    `Xuc_xac: ${data.Xuc_xac} (${data.Diem}d)`,
-    "",
+    `Xuc_xac: ${data.Xuc_xac} (${data.Diem || 0}d)`,
     `Phien_hien_tai: ${data.Phien_hien_tai}`,
-    "",
     `Du_doan: ${data.Du_doan}`,
-    "",
     `Do_tin_cay: ${data.Do_tin_cay}`,
-    "",
     `The_cau: ${data.The_cau}`,
-    "",
     `Khuyen_nghi: ${data.Khuyen_nghi}`,
-    "",
-    `Von_khuyen_nghi: ${data.Ky_luat_von ? data.Ky_luat_von.Tay_hien_tai : "Tay 1"} (Max 2 tay cắt lỗ)`,
-    "",
-    "Thong_ke_thuc_te:",
-    `  Ti_le_thang_lenh_danh: ${data.Thong_ke.Ti_le_thang_thuc_te}`,
-    `  Chuoi_thang_cao_nhat: ${data.Thong_ke.Chuoi_thang_cao_nhat} tay`,
-    `  Chuoi_thua_khau_von_toi_da: 2 tay (Cắt lỗ triệt để)`,
-    `  So_tay_vao_lenh: ${data.Thong_ke.So_tay_vao_lenh}`,
-    `  Lai_lo_don_vi: ${data.Thong_ke.Lai_lo_don_vi || "0u"}`,
-    "",
+    `Von_khuyen_nghi: ${data.Ky_luat_von ? data.Ky_luat_von.Tay_hien_tai : "Tay 1"} (Max 2 tay cat lo)`,
+    `Thong_ke_thuc_te: Ti_le_thang=${data.Thong_ke.Ti_le_thang_thuc_te} | Max_thang=${data.Thong_ke.Chuoi_thang_cao_nhat} | Max_thua=2 | So_tay=${data.Thong_ke.So_tay_vao_lenh} | Lai_lo=${data.Thong_ke.Lai_lo_don_vi || "0u"}`,
     "Lich_su:",
     ...(data.Lich_su && data.Lich_su.length > 0
       ? data.Lich_su.map((s) => `  - ${s}`)
-      : ["  - Chưa có"]),
+      : ["  - Chua co"]),
   ];
   return lines.join("\n");
 }
 
-// ═══════════════ WEB DASHBOARD HTML ═══════════════
 app.get("/", (req, res) => {
   const data = buildResponseData();
-  const isVao = (data.Khuyen_nghi || "").includes("NÊN VÀO");
-  const isCooldown = (data.Khuyen_nghi || "").includes("COOLDOWN");
-
   const html = `<!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" translate="no">
 <head>
   <meta charset="UTF-8">
+  <meta name="google" content="notranslate">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ZeusS MD5 LC79 - ${ALGO_VERSION}</title>
+  <title>ZEUSS MD5 LC79</title>
   <style>
-    :root {
-      --bg: #090d16;
-      --card-bg: #131b2e;
-      --card-border: #1f2a44;
-      --text-main: #f8fafc;
-      --text-sub: #94a3b8;
-      --tai-color: #ef4444;
-      --xiu-color: #3b82f6;
-      --accent: #10b981;
-      --warn: #f59e0b;
-      --gold: #fbbf24;
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #000000;
+      color: #ffffff;
+      font-family: Consolas, Monaco, "Courier New", monospace;
+      font-size: 14px;
+      line-height: 1.55;
+      padding: 16px;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { background: var(--bg); color: var(--text-main); min-height: 100vh; padding: 18px 12px; }
-    .container { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-    .header { text-align: center; padding: 8px 0 4px; position: relative; }
-    .header h1 { font-size: 20px; font-weight: 800; letter-spacing: 0.5px; text-transform: uppercase; color: #fff; }
-    .badge-sub { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; background: rgba(16, 185, 129, 0.15); color: var(--accent); font-size: 11px; font-weight: 700; margin-top: 6px; border: 1px solid rgba(16, 185, 129, 0.3); }
-    .card { background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 16px; padding: 16px; box-shadow: 0 8px 20px rgba(0,0,0,0.4); }
-    .card-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-sub); letter-spacing: 0.8px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
-
-    .pred-row { display: flex; align-items: center; justify-content: space-between; }
-    .pred-val { font-size: 46px; font-weight: 900; text-transform: uppercase; line-height: 1; }
-    .val-tai { color: var(--tai-color); text-shadow: 0 0 24px rgba(239, 68, 68, 0.45); }
-    .val-xiu { color: var(--xiu-color); text-shadow: 0 0 24px rgba(59, 130, 246, 0.45); }
-    .conf-box { text-align: right; }
-    .conf-num { font-size: 28px; font-weight: 900; color: var(--gold); }
-    .conf-sub { font-size: 11px; color: var(--text-sub); }
-
-    .status-tag { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 800; margin-top: 8px; }
-    .tag-vao { background: rgba(16, 185, 129, 0.2); color: var(--accent); border: 1px solid rgba(16, 185, 129, 0.4); }
-    .tag-cho { background: rgba(245, 158, 11, 0.2); color: var(--warn); border: 1px solid rgba(245, 158, 11, 0.4); }
-    .tag-cool { background: rgba(239, 68, 68, 0.2); color: var(--tai-color); border: 1px solid rgba(239, 68, 68, 0.4); }
-
-    .capital-bar { display: flex; align-items: center; justify-content: space-between; background: #0c1220; border-radius: 10px; padding: 10px 14px; margin-top: 10px; border: 1px solid #1a253d; }
-    .capital-tag { font-weight: 800; font-size: 13px; color: #38bdf8; }
-
-    .dice-badge { display: inline-block; padding: 4px 10px; background: #0c1220; border-radius: 8px; font-family: monospace; font-size: 16px; font-weight: bold; color: #38bdf8; border: 1px solid #1e293b; }
-
-    .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-    .stat-box { background: #0c1220; border-radius: 12px; padding: 10px; text-align: center; border: 1px solid #1a253d; }
-    .stat-num { font-size: 22px; font-weight: 900; margin-top: 4px; }
-    .stat-win { color: var(--accent); }
-    .stat-loss { color: #f87171; }
-    .stat-rate { color: var(--gold); }
-    .stat-lbl { font-size: 10px; color: var(--text-sub); text-transform: uppercase; }
-
-    .btn-reset { background: #dc2626; color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-size: 12px; font-weight: bold; cursor: pointer; transition: 0.2s; display: inline-flex; align-items: center; gap: 6px; }
-    .btn-reset:hover { background: #b91c1c; transform: scale(1.02); }
-
-    .history-list { max-height: 340px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-    .history-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: #0c1220; border-radius: 8px; font-size: 12px; font-family: monospace; border-left: 3px solid #334155; }
-    .history-item.win { border-left-color: var(--accent); }
-    .history-item.loss { border-left-color: var(--tai-color); }
-    .history-item.skip { border-left-color: #64748b; opacity: 0.65; }
-    .links-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 6px; }
-    .links-row a { color: #38bdf8; font-size: 11px; text-decoration: none; }
-    .footer { text-align: center; font-size: 11px; color: #64748b; padding: 6px 0; }
+    .wrap {
+      max-width: 720px;
+      margin: 0 auto;
+      background: #000000;
+      border: 1px solid #ffffff;
+      padding: 16px;
+    }
+    .section {
+      border-bottom: 1px solid #ffffff;
+      padding: 12px 0;
+    }
+    .section:last-child {
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+    .section:first-child {
+      padding-top: 0;
+    }
+    .row {
+      margin: 4px 0;
+      word-break: break-word;
+    }
+    .big {
+      font-size: 22px;
+      font-weight: 700;
+      color: #ffffff;
+    }
+    button, a.link-btn {
+      background: #000000;
+      color: #ffffff;
+      border: 1px solid #ffffff;
+      padding: 6px 12px;
+      font-family: inherit;
+      font-size: 13px;
+      text-decoration: none;
+      cursor: pointer;
+      display: inline-block;
+      margin-right: 8px;
+      margin-top: 6px;
+    }
+    button:hover, a.link-btn:hover {
+      background: #ffffff;
+      color: #000000;
+    }
+    .log-box {
+      max-height: 300px;
+      overflow-y: auto;
+      background: #000000;
+      border: 1px solid #ffffff;
+      padding: 10px;
+      margin-top: 8px;
+    }
+    .log-line {
+      padding: 4px 0;
+      border-bottom: 1px solid #333333;
+    }
+    .log-line:last-child {
+      border-bottom: none;
+    }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="header">
-      <h1>ZEUSS MD5 LC79 • ${ALGO_VERSION}</h1>
-      <span class="badge-sub">Admin ${ZEUSS_META.admin} • Phân tích lịch sử phiên • Mean Reversion & Cầu băm</span>
-      <div style="margin-top:10px;">
-        <button class="btn-reset" onclick="doReset()">🔄 RESET DỮ LIỆU & DỰ ĐOÁN MỚI</button>
+  <div class="wrap">
+    <div class="section">
+      <div class="row"><strong>ZEUSS MD5 LC79</strong> | Admin: ${ZEUSS_META.admin} | Version: ${ALGO_VERSION}</div>
+      <div class="row">Que quan: ${ZEUSS_META.hometown} | Dia chi: ${ZEUSS_META.address}</div>
+      <div class="row">
+        <button onclick="doReset()">RESET DU LIEU</button>
+        <a class="link-btn" href="/api/predict">/api/predict</a>
+        <a class="link-btn" href="/api/sessions">/api/sessions</a>
+        <a class="link-btn" href="/text">/text</a>
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-title">
-        <span>PHIÊN KẾ TIẾP: #${data.Phien_hien_tai}</span>
-        <span style="font-size:10px; color:#38bdf8;">${ALGO_VERSION}</span>
-      </div>
-      <div class="pred-row">
-        <div>
-          <div class="pred-val ${data.Du_doan === "tài" ? "val-tai" : "val-xiu"}">${data.Du_doan}</div>
-          <div class="status-tag ${isVao ? "tag-vao" : isCooldown ? "tag-cool" : "tag-cho"}">
-            <span>●</span> ${data.Khuyen_nghi}
-          </div>
-        </div>
-        <div class="conf-box">
-          <div class="conf-num">${data.Do_tin_cay}</div>
-          <div class="conf-sub">Độ tin cậy</div>
-          <div style="font-size:11px; color:var(--text-sub); margin-top:6px;">${data.The_cau}</div>
-        </div>
-      </div>
-
-      <div class="capital-bar">
-        <span style="font-size:11px; color:var(--text-sub);">KỶ LUẬT VỐN (${data.Thong_ke.Lai_lo_don_vi || "0u"}):</span>
-        <span class="capital-tag">${data.Ky_luat_von ? data.Ky_luat_von.Tay_hien_tai : "Tay 1"} (Cắt lỗ Max 2 tay)</span>
-      </div>
-      ${data.Phan_tich_lich_su ? `<div style="font-size:11px; color:#93c5fd; margin-top:8px;">📊 Lịch sử: ${data.Phan_tich_lich_su.Tong_phien_luu} phiên | Chuỗi: ${data.Phan_tich_lich_su.Chuoi_hien_tai} | 10P: ${data.Phan_tich_lich_su.Ty_le_10_phien} | 20P: ${data.Phan_tich_lich_su.Ty_le_20_phien}</div>` : ""}
-      ${data.Ly_do ? `<div style="font-size:11px; color:#cbd5e1; margin-top:6px; font-style:italic;">💡 ${data.Ly_do}</div>` : ""}
+    <div class="section">
+      <div class="row">Phien ke tiep: #${data.Phien_hien_tai}</div>
+      <div class="row big">Du doan: ${String(data.Du_doan).toUpperCase()} (${data.Do_tin_cay})</div>
+      <div class="row">The cau: ${data.The_cau}</div>
+      <div class="row">Khuyen nghi: ${data.Khuyen_nghi}</div>
+      <div class="row">Ky luat von: ${data.Ky_luat_von ? data.Ky_luat_von.Tay_hien_tai : "Tay 1"} (Max 2 tay cat lo) | Lai/lo: ${data.Thong_ke.Lai_lo_don_vi || "0u"}</div>
+      ${data.Phan_tich_lich_su ? `<div class="row">Lich su: ${data.Phan_tich_lich_su.Tong_phien_luu} phien | Chuoi: ${data.Phan_tich_lich_su.Chuoi_hien_tai} | 10P: ${data.Phan_tich_lich_su.Ty_le_10_phien} | 20P: ${data.Phan_tich_lich_su.Ty_le_20_phien} | Dao: ${data.Phan_tich_lich_su.Dao_chieu_10_phien}</div>` : ""}
+      ${data.Ly_do ? `<div class="row">Ly do: ${data.Ly_do}</div>` : ""}
     </div>
 
-    <div class="card">
-      <div class="card-title">PHIÊN VỪA XỔ: #${data.Phien}</div>
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <span style="font-size:22px; font-weight:bold; text-transform:uppercase; color:${data.ket_qua === "tài" ? "var(--tai-color)" : "var(--xiu-color)"}">${data.ket_qua} (${data.Diem || 0}đ)</span>
-        <span class="dice-badge">🎲 ${data.Xuc_xac}</span>
+    <div class="section">
+      <div class="row">Phien vua xo: #${data.Phien}</div>
+      <div class="row">Ket qua: ${String(data.ket_qua).toUpperCase()} (${data.Diem || 0}d) | Xuc xac: ${data.Xuc_xac}</div>
+      ${data.Loi_ket_noi ? `<div class="row">Loi ket noi: ${data.Loi_ket_noi}</div>` : ""}
+    </div>
+
+    <div class="section">
+      <div class="row">Ty le thang lenh: ${data.Thong_ke.Ti_le_thang_thuc_te} | So tay vao lenh: ${data.Thong_ke.So_tay_vao_lenh}</div>
+      <div class="row">Chuoi thang cao nhat: ${data.Thong_ke.Chuoi_thang_cao_nhat} tay | Chuoi thua toi da: 2 tay</div>
+    </div>
+
+    <div class="section">
+      <div class="row"><strong>Lich su (${data.Lich_su.length}):</strong></div>
+      <div class="log-box">
+        ${
+          data.Lich_su.length > 0
+            ? data.Lich_su.map((item) => `<div class="log-line">${item}</div>`).join("")
+            : `<div class="log-line">Chua co du lieu</div>`
+        }
       </div>
     </div>
 
-    <div class="stats-grid">
-      <div class="stat-box">
-        <div class="stat-lbl">TỶ LỆ THẮNG LỆNH</div>
-        <div class="stat-num stat-rate">${data.Thong_ke.Ti_le_thang_thuc_te}</div>
-      </div>
-      <div class="stat-box">
-        <div class="stat-lbl">CHUỖI THẮNG CAO NHẤT</div>
-        <div class="stat-num stat-win">${data.Thong_ke.Chuoi_thang_cao_nhat} tay</div>
-      </div>
-      <div class="stat-box">
-        <div class="stat-lbl">CHUỖI THUA TỐI ĐA</div>
-        <div class="stat-num stat-loss">${data.Thong_ke.Chuoi_thua_cao_nhat} tay</div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-title">LỊCH SỬ ĐÁNH & QUAN SÁT GẦN ĐÂY</div>
-      <div class="history-list">
-        ${data.Lich_su
-          .map((item) => {
-            const isWin = item.includes("✅");
-            const isSkip = item.includes("[QUAN SÁT]");
-            const cls = isSkip ? "skip" : isWin ? "win" : "loss";
-            const resText = isSkip ? "QUAN SÁT" : isWin ? "THẮNG" : "THUA";
-            const resColor = isSkip
-              ? "#94a3b8"
-              : isWin
-                ? "var(--accent)"
-                : "var(--tai-color)";
-            return `<div class="history-item ${cls}"><span>${item}</span><span style="font-weight:bold; color:${resColor}; margin-left:8px;">${resText}</span></div>`;
-          })
-          .join("")}
-      </div>
-    </div>
-
-    <div class="footer">
-      <div>${ZEUSS_META.brand} • ${ZEUSS_META.hometown} (${ZEUSS_META.address}) • Admin ${ZEUSS_META.admin}</div>
-      <div class="links-row">
-        <a href="${ZEUSS_META.channels.shareToolFree}" target="_blank">Share Tool Free</a>
-        <a href="${ZEUSS_META.channels.chatChannel}" target="_blank">Kênh Chat</a>
-        <a href="${ZEUSS_META.channels.notifyChannel}" target="_blank">Kênh Thông Báo</a>
+    <div class="section">
+      <div class="row">
+        <a class="link-btn" href="${ZEUSS_META.channels.shareToolFree}" target="_blank">Share Tool Free</a>
+        <a class="link-btn" href="${ZEUSS_META.channels.chatChannel}" target="_blank">Kenh Chat</a>
+        <a class="link-btn" href="${ZEUSS_META.channels.notifyChannel}" target="_blank">Kenh Thong Bao</a>
       </div>
     </div>
   </div>
 
   <script>
     async function doReset() {
-      if (confirm("Bạn có chắc chắn muốn RESET sạch toàn bộ lịch sử và dự đoán cũ để bắt đầu lại từ đầu với thuật toán mới không?")) {
-        try {
-          const resp = await fetch("/api/reset", { method: "POST" });
-          const res = await resp.json();
-          alert(res.message || "Đã reset thành công!");
-          location.reload();
-        } catch (e) {
-          alert("Lỗi khi reset: " + e.message);
-        }
+      if (!confirm("Reset toan bo lich su va du doan cu?")) return;
+      try {
+        const resp = await fetch("/api/reset", { method: "POST" });
+        const res = await resp.json();
+        alert(res.message || "Da reset");
+        location.reload();
+      } catch (e) {
+        alert("Loi reset: " + e.message);
       }
     }
     setTimeout(() => { location.reload(); }, 5000);
@@ -1107,7 +1025,7 @@ app.all("/api/reset", async (req, res) => {
     const stats = await resetAllData();
     res.json({
       success: true,
-      message: `Đã reset sạch lịch sử và dự đoán cũ thành công! Đã nạp lại thuật toán ${ALGO_VERSION}.`,
+      message: `Da reset lich su thanh cong (${ALGO_VERSION}).`,
       stats,
     });
   } catch (e) {
@@ -1127,18 +1045,11 @@ app.get("/health", (req, res) => {
   });
 });
 
-// ═══════════════ KHỞI ĐỘNG SERVER ═══════════════
 loadSessionsCache();
 loadHistory();
 
 app.listen(PORT, HOST, () => {
-  console.log(`=================================================`);
-  console.log(`[ZeusS MD5 Server] Đang chạy tại http://${HOST}:${PORT}`);
-  console.log(`[ZeusS MD5 Server] Phiên bản: ${ALGO_VERSION}`);
-  console.log(`[ZeusS MD5 Server] Admin: ${ZEUSS_META.admin}`);
-  console.log(`[ZeusS MD5 Server] Cổng reset trực tiếp: /api/reset`);
-  console.log(`=================================================`);
-
+  console.log(`[ZeusS MD5 Server] Running on http://${HOST}:${PORT} (${ALGO_VERSION})`);
   runAutoPredict();
 
   if (cron && typeof cron.schedule === "function") {
