@@ -1,112 +1,73 @@
 const express = require("express");
 
 if (typeof fetch !== "function") {
-  console.error(
-    "[LOI] Node.js cua ban qua cu (can >= 18 vi server dung fetch). Hay nang cap Node.js roi chay lai."
-  );
+  console.error("[LOI] Can Node.js >= 18 de su dung fetch.");
   process.exit(1);
 }
 
-let cron = null;
-try {
-  cron = require("node-cron");
-} catch (e) {}
-
-let cors = null;
-try {
-  cors = require("cors");
-} catch (e) {}
-
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
 const app = express();
-if (cors) {
-  app.use(cors());
-} else {
-  app.use((req, res, next) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-    if (req.method === "OPTIONS") return res.sendStatus(200);
-    next();
-  });
-}
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  if (req.method === "OPTIONS") return res.sendStatus(200);
+  next();
+});
 app.use(express.json());
 app.set("json spaces", 2);
 
 const PORT = process.env.PORT || 3000;
 const HOST = "0.0.0.0";
 
-const ZEUSS_META = {
-  brand: "ZeusS",
-  admin: "@cskhzeuss9",
-  hometown: "HA NOI",
-  address: "Thanh pho HA NOI",
-  channels: {
-    shareToolFree: "https://t.me/sharedofreejoyboy",
-    chatChannel: "https://t.me/hethongjoyboy36",
-    notifyChannel: "https://t.me/kenhthongbao36",
-  },
-};
-
-const ALGO_VERSION = "v8.1_zeuss_history_adaptive";
+const ADMIN_TAG = process.env.ADMIN_TAG || "@cskhzeuss9";
+const ALGO_VERSION = "v8.3_zeuss_ensemble";
 
 const API_URL =
   process.env.API_URL ||
   "https://wtxmd52.tele68.com/v1/txmd5/sessions?cp=R&cl=R&pf=web&at=4d3971b6956a5309f02b8bf55c093399";
 
 const DATA_DIR = process.env.DATA_DIR || __dirname;
-const HISTORY_FILE = path.join(DATA_DIR, "predict_history.json");
-const SESSIONS_CACHE_FILE = path.join(DATA_DIR, "sessions_cache.json");
-
-const MAX_HISTORY = 2000;
-const VIEW_LIMIT = 50;
+const CACHE_FILE = path.join(DATA_DIR, "zeuss_sessions.json");
+const MAX_SESSIONS = 2000;
 
 const toLabel = (r) => (r === "TAI" ? "Tài" : "Xỉu");
 const opp = (r) => (r === "TAI" ? "XIU" : "TAI");
 
-process.on("uncaughtException", (err) =>
-  console.error("[Uncaught Exception]", err.message)
-);
-process.on("unhandledRejection", (reason) =>
-  console.error("[Unhandled Rejection]", reason)
+process.on("uncaughtException", (err) => console.error("[Uncaught]", err.message));
+process.on("unhandledRejection", (err) =>
+  console.error("[Unhandled]", err?.message || err)
 );
 
-function extractDiceArray(s) {
+function extractDice(s) {
   if (!s || typeof s !== "object") return null;
-  const raw = s.dices || s.dice || s.xucxac || null;
-  if (Array.isArray(raw) && raw.length === 3) {
-    const nums = raw.map((x) => Number(x));
-    if (nums.every((n) => Number.isFinite(n) && n >= 1 && n <= 6)) {
-      return nums;
-    }
+  const arr = s.dices || s.dice || s.xucxac || null;
+  if (Array.isArray(arr) && arr.length === 3) {
+    const nums = arr.map(Number);
+    if (nums.every((n) => Number.isFinite(n) && n >= 1 && n <= 6)) return nums;
   }
   if (s.d1 != null && s.d2 != null && s.d3 != null) {
     const nums = [Number(s.d1), Number(s.d2), Number(s.d3)];
-    if (nums.every((n) => Number.isFinite(n) && n >= 1 && n <= 6)) {
-      return nums;
-    }
+    if (nums.every((n) => Number.isFinite(n) && n >= 1 && n <= 6)) return nums;
   }
   return null;
 }
 
-function normalizeResult(s, diceArr) {
+function normalizeResult(s, dice) {
   if (!s || typeof s !== "object") return "XIU";
   const raw = String(
     s.resultTruyenThong || s.result || s.ketQua || s.kq || ""
   ).toUpperCase();
   if (raw === "TAI" || raw === "TÀI" || raw === "T") return "TAI";
   if (raw === "XIU" || raw === "XỈU" || raw === "X") return "XIU";
-
-  if (Array.isArray(diceArr) && diceArr.length === 3) {
-    const sum = diceArr.reduce((a, b) => a + b, 0);
-    return sum >= 11 ? "TAI" : "XIU";
+  if (Array.isArray(dice) && dice.length === 3) {
+    return dice.reduce((a, b) => a + b, 0) >= 11 ? "TAI" : "XIU";
   }
-
-  const pts = Number(s.point || s.tong || 0);
-  if (pts > 0) return pts >= 11 ? "TAI" : "XIU";
-
+  const pt = Number(s.point || s.tong || 0);
+  if (pt > 0) return pt >= 11 ? "TAI" : "XIU";
   return "XIU";
 }
 
@@ -114,81 +75,62 @@ function normalizeSession(s) {
   if (!s || typeof s !== "object") return null;
   const id = Number(s.id ?? s.phien ?? s.sessionId ?? s.round);
   if (!Number.isFinite(id) || id <= 0) return null;
-  const diceArr = extractDiceArray(s);
-  const resultTruyenThong = normalizeResult(s, diceArr) || "XIU";
-  const md5 = s.md5 || s.hash || s.md5Hash || s.ban_md5 || "";
+  const dice = extractDice(s);
+  const res = normalizeResult(s, dice);
+  const md5 = String(s.md5 || s.hash || s.md5Hash || s.ban_md5 || "").trim();
   return {
     id,
-    dices: diceArr || (Array.isArray(s.dices) ? s.dices : null),
-    resultTruyenThong,
-    md5: String(md5 || ""),
+    dices: dice,
+    resultTruyenThong: res,
+    md5,
   };
 }
 
-function diceOf(s) {
-  if (!s) return "?-?-?";
-  const d = extractDiceArray(s);
-  if (d) return d.join("-");
-  return "?-?-?";
-}
+let archive = [];
 
-function pointOf(s) {
-  if (!s) return null;
-  const d = extractDiceArray(s);
-  if (d) return d.reduce((a, b) => a + b, 0);
-  return s.point != null ? Number(s.point) : null;
-}
-
-let sessionArchive = [];
-
-function loadSessionsCache() {
+function loadCache() {
   try {
-    if (fs.existsSync(SESSIONS_CACHE_FILE)) {
-      const raw = JSON.parse(fs.readFileSync(SESSIONS_CACHE_FILE, "utf8"));
+    if (fs.existsSync(CACHE_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(CACHE_FILE, "utf8"));
       if (Array.isArray(raw)) {
-        sessionArchive = raw.map(normalizeSession).filter(Boolean);
+        archive = raw.map(normalizeSession).filter(Boolean);
       }
     }
   } catch (e) {
-    sessionArchive = [];
+    archive = [];
   }
 }
 
-function saveSessionsCache() {
+function saveCache() {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(
-      SESSIONS_CACHE_FILE,
-      JSON.stringify(sessionArchive.slice(-MAX_HISTORY))
-    );
+    fs.writeFileSync(CACHE_FILE, JSON.stringify(archive.slice(-MAX_SESSIONS)));
   } catch (e) {}
 }
 
-function mergeSessions(newList) {
+function mergeList(list) {
   const map = new Map();
-  for (const s of sessionArchive) {
-    const ns = normalizeSession(s);
-    if (ns && ns.resultTruyenThong) map.set(ns.id, ns);
+  for (const item of archive) {
+    const n = normalizeSession(item);
+    if (n) map.set(n.id, n);
   }
-  if (Array.isArray(newList)) {
-    for (const s of newList) {
-      const ns = normalizeSession(s);
-      if (ns && ns.resultTruyenThong) map.set(ns.id, ns);
+  if (Array.isArray(list)) {
+    for (const item of list) {
+      const n = normalizeSession(item);
+      if (n) map.set(n.id, n);
     }
   }
-  sessionArchive = Array.from(map.values()).sort((a, b) => a.id - b.id);
-  if (sessionArchive.length > MAX_HISTORY) {
-    sessionArchive = sessionArchive.slice(-MAX_HISTORY);
+  archive = Array.from(map.values()).sort((a, b) => a.id - b.id);
+  if (archive.length > MAX_SESSIONS) {
+    archive = archive.slice(-MAX_SESSIONS);
   }
-  saveSessionsCache();
-  return sessionArchive;
+  saveCache();
+  return archive;
 }
 
-let lastFetchError = null;
-
 async function fetchSessions() {
-  let lastErr;
-  for (let i = 0; i < 6; i++) {
+  let lastErr = null;
+  for (let i = 0; i < 5; i++) {
     try {
       const resp = await fetch(API_URL, {
         headers: {
@@ -198,60 +140,81 @@ async function fetchSessions() {
         },
         signal: AbortSignal ? AbortSignal.timeout(8000) : undefined,
       });
-      const data = await resp.json();
-      const candidateList = Array.isArray(data?.list)
-        ? data.list
-        : Array.isArray(data?.data?.list)
-          ? data.data.list
-          : Array.isArray(data?.sessions)
-            ? data.sessions
+      const json = await resp.json();
+      const rawList = Array.isArray(json?.list)
+        ? json.list
+        : Array.isArray(json?.data?.list)
+          ? json.data.list
+          : Array.isArray(json?.sessions)
+            ? json.sessions
             : null;
 
-      if (candidateList && candidateList.length > 0) {
-        lastFetchError = null;
-        const normalized = candidateList.map(normalizeSession).filter(Boolean);
-        normalized.sort((a, b) => a.id - b.id);
-        return mergeSessions(normalized);
+      if (rawList && rawList.length > 0) {
+        const cleaned = rawList.map(normalizeSession).filter(Boolean);
+        cleaned.sort((a, b) => a.id - b.id);
+        return mergeList(cleaned);
       }
-      lastErr = new Error(
-        "API tra ve khong co list phien: " + JSON.stringify(data).slice(0, 200)
-      );
+      lastErr = new Error("Thieu danh sach phien tu nguon");
     } catch (e) {
       lastErr = e;
     }
-    lastFetchError = lastErr ? lastErr.message : String(lastErr);
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 1200));
   }
-  if (sessionArchive.length > 0) {
-    return sessionArchive;
-  }
-  throw lastErr || new Error("Khong lay duoc du lieu tu API san");
+  if (archive.length > 0) return archive;
+  throw lastErr || new Error("Loi lay du lieu lich su");
 }
 
-function runsOf(history) {
-  if (!Array.isArray(history) || history.length === 0) return [];
-  const valid = history.filter((x) => x && x.resultTruyenThong);
+function runsOf(list) {
+  const valid = list.filter((x) => x && x.resultTruyenThong);
   if (valid.length === 0) return [];
   const rs = [];
-  let s = valid[0].resultTruyenThong;
-  let l = 1;
+  let side = valid[0].resultTruyenThong;
+  let len = 1;
   for (let i = 1; i < valid.length; i++) {
-    if (valid[i].resultTruyenThong === s) l++;
+    if (valid[i].resultTruyenThong === side) len++;
     else {
-      rs.push({ side: s, len: l });
-      s = valid[i].resultTruyenThong;
-      l = 1;
+      rs.push({ side, len });
+      side = valid[i].resultTruyenThong;
+      len = 1;
     }
   }
-  rs.push({ side: s, len: l });
+  rs.push({ side, len });
   return rs;
 }
 
-function summarizeHistory(history) {
-  const valid = Array.isArray(history)
-    ? history.filter((x) => x && x.resultTruyenThong)
-    : [];
+function md5MicroSignal(md5Str) {
+  if (!md5Str || !/^[a-fA-F0-9]{32}$/.test(md5Str)) return null;
+  const buf = crypto.createHash("sha256").update(md5Str.toLowerCase()).digest();
+  let sum = 0;
+  for (let i = 0; i < 8; i++) sum += buf[i];
+  const side = sum % 2 === 0 ? "TAI" : "XIU";
+  const weight = 0.35 + (sum % 25) / 100; // 0.35 - 0.59 (tin hieu phu)
+  return { side, weight };
+}
+
+function predictComposite(history) {
+  const valid = history.filter((x) => x && x.resultTruyenThong);
   const n = valid.length;
+  if (n === 0) {
+    return {
+      Du_Doan: "Tài",
+      Do_tin_cay: "50%",
+      cau_hien_tai: "Dang nap lich su",
+    };
+  }
+
+  const cur = valid[n - 1];
+  const curSide = cur.resultTruyenThong;
+  const oppSide = opp(curSide);
+
+  let scoreTai = 0;
+  let scoreXiu = 0;
+  const tags = [];
+
+  const rs = runsOf(valid);
+  const curRun = rs[rs.length - 1] || { side: curSide, len: 1 };
+  const streakLen = curRun.len;
+
   const last10 = valid.slice(-10).map((x) => x.resultTruyenThong);
   const last20 = valid.slice(-20).map((x) => x.resultTruyenThong);
 
@@ -265,794 +228,138 @@ function summarizeHistory(history) {
   const tai20 = last20.filter((x) => x === "TAI").length;
   const xiu20 = last20.length - tai20;
 
-  const rs = runsOf(valid);
-  const curRun = rs.length > 0 ? rs[rs.length - 1] : { side: "XIU", len: 0 };
-
-  return {
-    totalSessions: n,
-    streakSide: curRun.side,
-    streakLen: curRun.len,
-    flips10,
-    last10Text: last10.map((r) => (r === "TAI" ? "T" : "X")).join("-"),
-    ratio10: `${tai10}T/${xiu10}X`,
-    ratio20: `${tai20}T/${xiu20}X`,
-    tai10,
-    xiu10,
-    runs: rs,
-  };
-}
-
-function analyzeZeussHistory(history) {
-  const valid = Array.isArray(history)
-    ? history.filter((x) => x && x.resultTruyenThong)
-    : [];
-  const n = valid.length;
-  if (n < 15) {
-    return {
-      pick: "TAI",
-      confidence: 50,
-      theCau: `Dang nap lich su (${n}/15 phien)`,
-      khuyenNghi: "QUAN SAT - CHO NHIP",
-      shouldBet: false,
-      reason: "Can toi thieu 15 phien lich su de phan tich cau & hoi quy",
-      historySummary: summarizeHistory(valid),
-    };
-  }
-
-  const summary = summarizeHistory(valid);
-  const cur = valid[n - 1];
-  const curRes = cur.resultTruyenThong;
-  const oppRes = opp(curRes);
-  const rawDices = extractDiceArray(cur) || [2, 4, 5];
-  const dices = rawDices.slice().sort((a, b) => a - b);
-  const isTriple = dices[0] === dices[1] && dices[1] === dices[2];
-  const K = summary.streakLen;
-  const flips10 = summary.flips10;
-
-  if (isTriple) {
-    return {
-      pick: curRes,
-      confidence: 50,
-      theCau: `Bao dong chat ${dices.join("-")} (nhip soc)`,
-      khuyenNghi: "QUAN SAT - CHO NHIP",
-      shouldBet: false,
-      reason:
-        "Vua xuat hien bao 3 mat giong nhau -> nghi 1 phien cho on dinh lich su",
-      historySummary: summary,
-    };
-  }
-
+  // 1. Cau bam (trong so 1.4)
   if (flips10 >= 6) {
-    const conf = Math.min(72, 63 + (flips10 - 6) * 2);
-    return {
-      pick: curRes,
-      confidence: conf,
-      theCau: `Cau bam ${flips10}/10 dao (${summary.last10Text}) -> theo nhip`,
-      khuyenNghi: "DEP - NEN VAO",
-      shouldBet: true,
-      reason: `Lich su 10 phien co ${flips10}/10 lan dao chieu -> uu tien theo nhip phien vua xo`,
-      historySummary: summary,
-    };
+    const w = 1.1 + (flips10 - 6) * 0.15;
+    if (curSide === "TAI") scoreTai += w;
+    else scoreXiu += w;
+    tags.push(`Bam ${flips10}/10->${toLabel(curSide)}`);
   }
 
-  if (n >= 60) {
+  // 2. Be bet dai >= 4 (trong so 1.3)
+  if (streakLen >= 4) {
+    const w = 1.15 + Math.min(0.6, (streakLen - 4) * 0.15);
+    if (oppSide === "TAI") scoreTai += w;
+    else scoreXiu += w;
+    tags.push(`Be bet ${toLabel(curSide)} x${streakLen}`);
+  }
+
+  // 3. Hoi quy can bang 10 & 20 phien (trong so 1.0)
+  const mrSide10 = tai10 >= xiu10 ? "XIU" : "TAI";
+  const mrWeight10 = 0.6 + Math.abs(tai10 - xiu10) * 0.08;
+  if (mrSide10 === "TAI") scoreTai += mrWeight10;
+  else scoreXiu += mrWeight10;
+
+  const mrSide20 = tai20 >= xiu20 ? "XIU" : "TAI";
+  const mrWeight20 = 0.35 + Math.abs(tai20 - xiu20) * 0.04;
+  if (mrSide20 === "TAI") scoreTai += mrWeight20;
+  else scoreXiu += mrWeight20;
+
+  tags.push(`10P:${tai10}T/${xiu10}X`);
+
+  // 4. Doi sanh mau 3 run trong lich su (trong so 1.35)
+  if (n >= 40 && rs.length >= 4) {
     const sigMap = {};
-    for (let i = 30; i < n; i++) {
-      const hh = valid.slice(0, i);
-      const key = runsOf(hh)
-        .slice(-3)
-        .map((r) => r.len)
-        .join(",");
-      sigMap[key] = sigMap[key] || { tiep: 0, nguoc: 0 };
-      if (hh[i] && hh[i - 1] && hh[i].resultTruyenThong === hh[i - 1].resultTruyenThong) {
+    for (let i = 20; i < n; i++) {
+      const sub = valid.slice(0, i);
+      const subRuns = runsOf(sub);
+      if (subRuns.length < 3) continue;
+      const key = subRuns.slice(-3).map((r) => r.len).join("-");
+      sigMap[key] = sigMap[key] || { tiep: 0, be: 0 };
+      if (valid[i].resultTruyenThong === valid[i - 1].resultTruyenThong) {
         sigMap[key].tiep++;
       } else {
-        sigMap[key].nguoc++;
+        sigMap[key].be++;
       }
     }
-    const curSig = summary.runs
-      .slice(-3)
-      .map((r) => r.len)
-      .join(",");
-    const s = sigMap[curSig];
-    if (s && s.tiep + s.nguoc >= 15) {
-      const pTiep = s.tiep / (s.tiep + s.nguoc);
-      if (pTiep >= 0.65) {
-        return {
-          pick: curRes,
-          confidence: Math.round(50 + 25 * pTiep),
-          theCau: `Khuon lich su [${curSig}] -> tiep (${s.tiep}/${s.tiep + s.nguoc})`,
-          khuyenNghi: "DEP - NEN VAO",
-          shouldBet: true,
-          reason: `Khuon [${curSig}] trong lich su tiep dien ${s.tiep}/${s.tiep + s.nguoc} lan -> THEO`,
-          historySummary: summary,
-        };
-      }
-      if (pTiep <= 0.35) {
-        return {
-          pick: oppRes,
-          confidence: Math.round(50 + 25 * (1 - pTiep)),
-          theCau: `Khuon lich su [${curSig}] -> be (${s.nguoc}/${s.tiep + s.nguoc})`,
-          khuyenNghi: "DEP - NEN VAO",
-          shouldBet: true,
-          reason: `Khuon [${curSig}] trong lich su gay ${s.nguoc}/${s.tiep + s.nguoc} lan -> BE`,
-          historySummary: summary,
-        };
+    const curSig = rs.slice(-3).map((r) => r.len).join("-");
+    const stat = sigMap[curSig];
+    if (stat && stat.tiep + stat.be >= 10) {
+      const total = stat.tiep + stat.be;
+      const pTiep = stat.tiep / total;
+      if (pTiep >= 0.6) {
+        const w = 0.9 + (pTiep - 0.5) * 1.4;
+        if (curSide === "TAI") scoreTai += w;
+        else scoreXiu += w;
+        tags.push(`Mau ${curSig}->${toLabel(curSide)}`);
+      } else if (pTiep <= 0.4) {
+        const w = 0.9 + (0.5 - pTiep) * 1.4;
+        if (oppSide === "TAI") scoreTai += w;
+        else scoreXiu += w;
+        tags.push(`Mau ${curSig}->${toLabel(oppSide)}`);
       }
     }
   }
 
-  if (K >= 4) {
-    return {
-      pick: oppRes,
-      confidence: Math.min(70, 62 + (K - 4) * 2),
-      theCau: `Be bet ${toLabel(curRes)} nhip ${K + 1} (${summary.ratio10})`,
-      khuyenNghi: "DEP - NEN VAO",
-      shouldBet: true,
-      reason: `Chuoi bet ${toLabel(curRes)} dang dai ${K} phien trong lich su -> uu tien BE`,
-      historySummary: summary,
-    };
+  // 5. Tin hieu phu tu MD5 (trong so nho 0.35 - 0.59)
+  const md5Sig = md5MicroSignal(cur.md5);
+  if (md5Sig) {
+    if (md5Sig.side === "TAI") scoreTai += md5Sig.weight;
+    else scoreXiu += md5Sig.weight;
   }
 
-  const countTai = summary.tai10;
-  const skew = Math.abs(countTai - 5);
-  const mrPick = countTai >= 5 ? "XIU" : "TAI";
-  const mrSide = countTai >= 5 ? "Xỉu" : "Tài";
+  const winner = scoreTai >= scoreXiu ? "TAI" : "XIU";
+  const diff = Math.abs(scoreTai - scoreXiu);
+  const sumScore = Math.max(0.1, scoreTai + scoreXiu);
+  const ratio = diff / sumScore;
+  const confidence = Math.min(82, Math.max(54, Math.round(55 + ratio * 48)));
+
   return {
-    pick: mrPick,
-    confidence: Math.min(68, 61 + skew),
-    theCau: `Hoi quy lich su ${summary.ratio10} -> nghieng ${mrSide}`,
-    khuyenNghi: "DEP - NEN VAO",
-    shouldBet: true,
-    reason: `Lich su 10 phien (${summary.ratio10}, 20 phien ${summary.ratio20}) -> hoi quy ve can bang`,
-    historySummary: summary,
+    Du_Doan: toLabel(winner),
+    Do_tin_cay: `${confidence}%`,
+    cau_hien_tai: tags.slice(0, 3).join(" | "),
   };
 }
 
-const CAPITAL_CONFIG = {
-  BASE_BET: 1,
-  RECOVERY_BET: 2,
-  COOLDOWN_ROUNDS: 2,
+let latestPayload = {
+  admin: ADMIN_TAG,
+  ban_md5: "",
+  "Phien#": 0,
+  Du_Doan: "",
+  Do_tin_cay: "",
+  cau_hien_tai: "",
 };
 
-let capitalState = {
-  currentStep: 1,
-  inCooldown: 0,
-  consecutiveLosses: 0,
-  lastSettledPhien: 0,
-  netUnits: 0,
-};
+let running = false;
 
-let predictHistory = [];
-
-function loadHistory() {
+async function updatePrediction() {
+  if (running) return;
+  running = true;
   try {
-    const forceReset = process.argv.includes("--reset");
-    if (fs.existsSync(HISTORY_FILE)) {
-      try {
-        const parsed = JSON.parse(fs.readFileSync(HISTORY_FILE, "utf8"));
-        const sameVersion =
-          Array.isArray(parsed) &&
-          parsed.length > 0 &&
-          parsed[0]._algoVersion === ALGO_VERSION;
-        if (forceReset || !sameVersion) {
-          try {
-            fs.unlinkSync(HISTORY_FILE);
-          } catch (e) {}
-          predictHistory = [];
-          capitalState = {
-            currentStep: 1,
-            inCooldown: 0,
-            consecutiveLosses: 0,
-            lastSettledPhien: 0,
-            netUnits: 0,
-          };
-          return;
-        }
-        predictHistory = parsed.filter((h) => h && typeof h === "object");
-      } catch (e) {
-        predictHistory = [];
-      }
-    }
+    const sessions = await fetchSessions();
+    const cleaned = sessions.map(normalizeSession).filter(Boolean);
+    if (cleaned.length === 0) return;
+
+    const last = cleaned[cleaned.length - 1];
+    const nextPhien = last.id + 1;
+    const pred = predictComposite(cleaned);
+
+    latestPayload = {
+      admin: ADMIN_TAG,
+      ban_md5: last.md5 || "",
+      "Phien#": nextPhien,
+      Du_Doan: pred.Du_Doan,
+      Do_tin_cay: pred.Do_tin_cay,
+      cau_hien_tai: pred.cau_hien_tai,
+    };
   } catch (e) {
-    predictHistory = [];
-  }
-}
-
-function saveHistory() {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const toSave = predictHistory.slice(-MAX_HISTORY).map((h) => ({
-      ...h,
-      _algoVersion: ALGO_VERSION,
-    }));
-    fs.writeFileSync(HISTORY_FILE, JSON.stringify(toSave, null, 2));
-  } catch (e) {}
-}
-
-function settleHistory(list) {
-  if (!Array.isArray(list)) return;
-  const map = new Map();
-  for (const raw of list) {
-    const s = normalizeSession(raw);
-    if (s && s.resultTruyenThong) {
-      map.set(s.id, s.resultTruyenThong);
-    }
-  }
-  let changed = false;
-
-  for (const h of predictHistory) {
-    if (!h || typeof h !== "object") continue;
-    if (h.Ket_qua === null && map.has(h.Phien)) {
-      const settledRes = map.get(h.Phien);
-      if (!settledRes) continue;
-      h.Ket_qua = settledRes;
-      h.Dung = h.Ket_qua === h.Du_doan;
-      changed = true;
-
-      if (h.Phien > capitalState.lastSettledPhien) {
-        capitalState.lastSettledPhien = h.Phien;
-        const stake = h.Muc_cuoc || 0;
-
-        if (capitalState.inCooldown > 0) {
-          capitalState.inCooldown--;
-          h.Trang_thai_von = `COOLDOWN (con ${capitalState.inCooldown} phien)`;
-        } else if (h.Khuyen_nghi && h.Khuyen_nghi.includes("NEN VAO")) {
-          if (h.Dung) {
-            capitalState.netUnits += stake || CAPITAL_CONFIG.BASE_BET;
-            h.Trang_thai_von = `TAY ${capitalState.currentStep} -> THANG (+${stake || CAPITAL_CONFIG.BASE_BET}u)`;
-            capitalState.currentStep = 1;
-            capitalState.consecutiveLosses = 0;
-          } else {
-            capitalState.netUnits -= stake || CAPITAL_CONFIG.BASE_BET;
-            capitalState.consecutiveLosses++;
-            if (capitalState.currentStep === 1) {
-              h.Trang_thai_von = `TAY 1 -> THUA (-${stake || CAPITAL_CONFIG.BASE_BET}u, chuyen Tay 2)`;
-              capitalState.currentStep = 2;
-            } else {
-              h.Trang_thai_von = `TAY 2 -> THUA (-${stake || CAPITAL_CONFIG.RECOVERY_BET}u, CAT LO -> COOLDOWN)`;
-              capitalState.currentStep = 1;
-              capitalState.inCooldown = CAPITAL_CONFIG.COOLDOWN_ROUNDS;
-              capitalState.consecutiveLosses = 0;
-            }
-          }
-        } else {
-          h.Trang_thai_von = "QUAN SAT (Khong dat cuoc)";
-        }
-      }
-    }
-  }
-
-  if (changed) {
-    if (predictHistory.length > MAX_HISTORY) {
-      predictHistory = predictHistory.slice(-MAX_HISTORY);
-    }
-    saveHistory();
-  }
-}
-
-function bootstrapHistoryIfEmpty(sessions) {
-  const valid = Array.isArray(sessions)
-    ? sessions.map(normalizeSession).filter(Boolean)
-    : [];
-  if (predictHistory.length > 5 || valid.length < 20) return;
-
-  predictHistory = [];
-  capitalState = {
-    currentStep: 1,
-    inCooldown: 0,
-    consecutiveLosses: 0,
-    lastSettledPhien: 0,
-    netUnits: 0,
-  };
-
-  for (let i = 15; i < valid.length; i++) {
-    const hist = valid.slice(0, i);
-    const targetSession = valid[i];
-    if (!targetSession || !targetSession.resultTruyenThong) continue;
-    const actual = targetSession.resultTruyenThong;
-    const decision = analyzeZeussHistory(hist);
-
-    let khuyenNghi = decision.khuyenNghi;
-    let nenDanh = decision.shouldBet;
-
-    if (capitalState.inCooldown > 0) {
-      capitalState.inCooldown--;
-      khuyenNghi = `COOLDOWN (${capitalState.inCooldown} phien)`;
-      nenDanh = false;
-    }
-
-    const tayVon = nenDanh ? capitalState.currentStep : 0;
-    const mucCuoc = !nenDanh
-      ? 0
-      : capitalState.currentStep === 1
-        ? CAPITAL_CONFIG.BASE_BET
-        : CAPITAL_CONFIG.RECOVERY_BET;
-
-    const entry = {
-      Phien: targetSession.id,
-      ban_md5: targetSession.md5 || "",
-      Du_doan: decision.pick,
-      Ket_qua: actual,
-      Dung: decision.pick === actual,
-      Do_tin_cay: decision.confidence,
-      The_cau: decision.theCau,
-      Khuyen_nghi: khuyenNghi,
-      Ly_do: decision.reason,
-      Nen_danh: nenDanh,
-      Tay_von: tayVon,
-      Muc_cuoc: mucCuoc,
-      Trang_thai_von: "",
-      _algoVersion: ALGO_VERSION,
-    };
-
-    if (nenDanh) {
-      if (entry.Dung) {
-        capitalState.netUnits += mucCuoc;
-        entry.Trang_thai_von = `TAY ${tayVon} -> THANG (+${mucCuoc}u)`;
-        capitalState.currentStep = 1;
-        capitalState.consecutiveLosses = 0;
-      } else {
-        capitalState.netUnits -= mucCuoc;
-        capitalState.consecutiveLosses++;
-        if (capitalState.currentStep === 1) {
-          entry.Trang_thai_von = `TAY 1 -> THUA (-${mucCuoc}u, chuyen Tay 2)`;
-          capitalState.currentStep = 2;
-        } else {
-          entry.Trang_thai_von = `TAY 2 -> THUA (-${mucCuoc}u, CAT LO -> COOLDOWN)`;
-          capitalState.currentStep = 1;
-          capitalState.inCooldown = CAPITAL_CONFIG.COOLDOWN_ROUNDS;
-          capitalState.consecutiveLosses = 0;
-        }
-      }
-    } else {
-      entry.Trang_thai_von =
-        capitalState.inCooldown > 0
-          ? `COOLDOWN (${capitalState.inCooldown} phien)`
-          : "QUAN SAT (Khong dat cuoc)";
-    }
-
-    predictHistory.push(entry);
-  }
-  saveHistory();
-}
-
-function getStats() {
-  const settled = predictHistory.filter((h) => h && h.Dung !== null);
-  const betSettled = settled.filter(
-    (h) =>
-      h.Nen_danh === true ||
-      (h.Khuyen_nghi && h.Khuyen_nghi.includes("NEN VAO"))
-  );
-  let wBet = 0,
-    lBet = 0,
-    maxWBet = 0,
-    maxLBet = 0;
-  let totalBetWins = 0;
-
-  for (const h of betSettled) {
-    if (h.Dung) {
-      wBet++;
-      lBet = 0;
-      totalBetWins++;
-    } else {
-      lBet++;
-      wBet = 0;
-    }
-    if (wBet > maxWBet) maxWBet = wBet;
-    if (lBet > maxLBet) maxLBet = lBet;
-  }
-
-  const winrateBet =
-    betSettled.length > 0 ? (totalBetWins / betSettled.length) * 100 : 0;
-
-  return {
-    Tong_phien_da_xet: settled.length,
-    So_tay_vao_lenh: betSettled.length,
-    So_tay_thang: totalBetWins,
-    So_tay_thua: betSettled.length - totalBetWins,
-    Ti_le_thang_thuc_te: `${winrateBet.toFixed(1)}%`,
-    Chuoi_thang_cao_nhat: maxWBet,
-    Chuoi_thua_toi_da_khau_von: 2,
-    Chuoi_thua_thuc_te: maxLBet,
-    Lai_lo_don_vi: `${capitalState.netUnits >= 0 ? "+" : ""}${capitalState.netUnits}u`,
-    Ky_luat_von: {
-      Tay_hien_tai:
-        capitalState.inCooldown > 0
-          ? "COOLDOWN (Khoa cuoc)"
-          : `Tay ${capitalState.currentStep}`,
-      Dang_cooldown: capitalState.inCooldown > 0,
-      Phien_cooldown_con_lai: capitalState.inCooldown,
-    },
-  };
-}
-
-function getHistoryList() {
-  return predictHistory
-    .filter((h) => h && h.Dung !== null)
-    .slice(-VIEW_LIMIT)
-    .reverse()
-    .map((h) => {
-      const isBet =
-        h.Nen_danh === true ||
-        (h.Khuyen_nghi && h.Khuyen_nghi.includes("NEN VAO"));
-      const mark = h.Dung ? "THANG" : "THUA";
-      const tag = isBet ? `[TAY ${h.Tay_von || 1}]` : "[QUAN SAT]";
-      return `${tag} Phien ${h.Phien}: ${toLabel(h.Du_doan)} - ${mark} (${h.Do_tin_cay}% - ${h.The_cau})`;
-    });
-}
-
-let latestState = null;
-let isPredicting = false;
-
-async function resetAllData() {
-  predictHistory = [];
-  capitalState = {
-    currentStep: 1,
-    inCooldown: 0,
-    consecutiveLosses: 0,
-    lastSettledPhien: 0,
-    netUnits: 0,
-  };
-  latestState = null;
-
-  try {
-    if (fs.existsSync(HISTORY_FILE)) fs.unlinkSync(HISTORY_FILE);
-  } catch (e) {}
-
-  const sessions = await fetchSessions();
-  bootstrapHistoryIfEmpty(sessions);
-  await runAutoPredict();
-  return getStats();
-}
-
-async function runAutoPredict() {
-  if (isPredicting) return;
-  isPredicting = true;
-  try {
-    const rawSessions = await fetchSessions();
-    const sessions = Array.isArray(rawSessions)
-      ? rawSessions.map(normalizeSession).filter(Boolean)
-      : [];
-    if (sessions.length === 0) {
-      throw new Error("Danh sach phien rong");
-    }
-
-    bootstrapHistoryIfEmpty(sessions);
-    settleHistory(sessions);
-
-    const curSession = sessions[sessions.length - 1];
-    const nextSessionId = curSession.id + 1;
-
-    let entry = predictHistory.find((h) => h && h.Phien === nextSessionId);
-    if (!entry) {
-      const decision = analyzeZeussHistory(sessions);
-
-      let khuyenNghi = decision.khuyenNghi;
-      let nenDanh = decision.shouldBet;
-
-      if (capitalState.inCooldown > 0) {
-        khuyenNghi = `COOLDOWN (${capitalState.inCooldown} phien)`;
-        nenDanh = false;
-      }
-
-      const tayVon = nenDanh ? capitalState.currentStep : 0;
-      const mucCuoc = !nenDanh
-        ? 0
-        : capitalState.currentStep === 1
-          ? CAPITAL_CONFIG.BASE_BET
-          : CAPITAL_CONFIG.RECOVERY_BET;
-
-      entry = {
-        Phien: nextSessionId,
-        ban_md5: curSession.md5 || "",
-        Du_doan: decision.pick,
-        Ket_qua: null,
-        Dung: null,
-        Do_tin_cay: decision.confidence,
-        The_cau: decision.theCau,
-        Khuyen_nghi: khuyenNghi,
-        Ly_do: decision.reason,
-        Nen_danh: nenDanh,
-        Tay_von: tayVon,
-        Muc_cuoc: mucCuoc,
-        Cau_lich_su: decision.historySummary,
-        _algoVersion: ALGO_VERSION,
-      };
-      predictHistory.push(entry);
-      saveHistory();
-    } else if (!entry.ban_md5 && curSession.md5) {
-      entry.ban_md5 = curSession.md5;
-    }
-
-    latestState = {
-      cur: curSession,
-      entry,
-      summary: summarizeHistory(sessions),
-    };
-  } catch (err) {
-    console.error("[AutoPredict Error]", err.message);
-    lastFetchError = err.message;
+    console.error("[Update Error]", e.message);
   } finally {
-    isPredicting = false;
+    running = false;
   }
-}
-
-function buildResponseData() {
-  if (!latestState || !latestState.cur || !latestState.entry) {
-    return {
-      admin: ZEUSS_META.admin,
-      ban_md5: "",
-      "Phien#": 0,
-      Du_Doan: "Đang phân tích",
-      Do_tin_cay: "0%",
-      cau_hien_tai: "Đang nạp lịch sử",
-      Brand: ZEUSS_META,
-      Phien: 0,
-      ket_qua: "dang tai...",
-      Xuc_xac: "?-?-?",
-      Phien_hien_tai: 0,
-      Du_doan: "dang phan tich...",
-      The_cau: "Dang nap lich su...",
-      Khuyen_nghi: "QUAN SAT - CHO NHIP",
-      Thong_ke: {
-        Ti_le_thang_thuc_te: "0%",
-        Chuoi_thang_cao_nhat: 0,
-        Chuoi_thua_cao_nhat: 0,
-        So_tay_vao_lenh: 0,
-        Lai_lo_don_vi: "0u",
-      },
-      Ky_luat_von: { Tay_hien_tai: "Tay 1", Dang_cooldown: false },
-      Lich_su: [],
-      Loi_ket_noi: lastFetchError
-        ? `KHONG LAY DUOC DU LIEU SAN: ${lastFetchError}`
-        : null,
-    };
-  }
-
-  const { cur, entry, summary } = latestState;
-  const stats = getStats();
-  const duDoanLabel = toLabel(entry.Du_doan);
-  const tinCayLabel = `${entry.Do_tin_cay}%`;
-
-  return {
-    admin: ZEUSS_META.admin,
-    ban_md5: entry.ban_md5 || cur.md5 || "",
-    "Phien#": entry.Phien,
-    Du_Doan: duDoanLabel,
-    Do_tin_cay: tinCayLabel,
-    cau_hien_tai: entry.The_cau || "Dang phan tich",
-    Brand: ZEUSS_META,
-    Phien: cur.id,
-    ket_qua: toLabel(cur.resultTruyenThong),
-    Xuc_xac: diceOf(cur),
-    Diem: pointOf(cur),
-    Phien_hien_tai: entry.Phien,
-    Du_doan: duDoanLabel,
-    The_cau: entry.The_cau || "Dang phan tich",
-    Khuyen_nghi: entry.Khuyen_nghi || "QUAN SAT",
-    Nen_danh: entry.Nen_danh,
-    Tay_von: entry.Tay_von || 1,
-    Ly_do: entry.Ly_do || "",
-    Phan_tich_lich_su: summary
-      ? {
-          Tong_phien_luu: summary.totalSessions,
-          Chuoi_hien_tai: `${toLabel(summary.streakSide)} x${summary.streakLen}`,
-          Dao_chieu_10_phien: `${summary.flips10}/10`,
-          Ty_le_10_phien: summary.ratio10,
-          Ty_le_20_phien: summary.ratio20,
-          Chuoi_10_phien: summary.last10Text,
-        }
-      : null,
-    Thong_ke: {
-      Ti_le_thang_thuc_te: stats.Ti_le_thang_thuc_te,
-      Chuoi_thang_cao_nhat: stats.Chuoi_thang_cao_nhat,
-      Chuoi_thua_cao_nhat: stats.Chuoi_thua_toi_da_khau_von,
-      Chuoi_thua_thuc_te: stats.Chuoi_thua_thuc_te,
-      So_tay_vao_lenh: stats.So_tay_vao_lenh,
-      So_tay_thang: stats.So_tay_thang,
-      So_tay_thua: stats.So_tay_thua,
-      Tong_phien: stats.Tong_phien_da_xet,
-      Lai_lo_don_vi: stats.Lai_lo_don_vi,
-    },
-    Ky_luat_von: stats.Ky_luat_von,
-    Lich_su: getHistoryList(),
-    Loi_ket_noi: lastFetchError,
-  };
-}
-
-function formatTextOutput(data) {
-  const lines = [
-    `admin: ${data.admin}`,
-    `ban_md5: ${data.ban_md5}`,
-    `Phien#: ${data["Phien#"]}`,
-    `Du_Doan: ${data.Du_Doan}`,
-    `Do_tin_cay: ${data.Do_tin_cay}`,
-    `cau_hien_tai: ${data.cau_hien_tai}`,
-    `Phien_vua_xo: ${data.Phien} | ket_qua: ${data.ket_qua} | Xuc_xac: ${data.Xuc_xac} (${data.Diem || 0}d)`,
-    `Khuyen_nghi: ${data.Khuyen_nghi} | Von: ${data.Ky_luat_von ? data.Ky_luat_von.Tay_hien_tai : "Tay 1"}`,
-    `Thong_ke: Ti_le_thang=${data.Thong_ke.Ti_le_thang_thuc_te} | Max_thang=${data.Thong_ke.Chuoi_thang_cao_nhat} | Max_thua=2 | Lai_lo=${data.Thong_ke.Lai_lo_don_vi || "0u"}`,
-  ];
-  return lines.join("\n");
 }
 
 app.get("/", (req, res) => {
-  res.json(buildResponseData());
-});
-
-app.get("/dashboard", (req, res) => {
-  const data = buildResponseData();
-  const html = `<!DOCTYPE html>
-<html lang="vi" translate="no">
-<head>
-  <meta charset="UTF-8">
-  <meta name="google" content="notranslate">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ZEUSS MD5 LC79</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background: #000000;
-      color: #ffffff;
-      font-family: Consolas, Monaco, "Courier New", monospace;
-      font-size: 14px;
-      line-height: 1.55;
-      padding: 16px;
-    }
-    .wrap {
-      max-width: 720px;
-      margin: 0 auto;
-      background: #000000;
-      border: 1px solid #ffffff;
-      padding: 16px;
-    }
-    .section {
-      border-bottom: 1px solid #ffffff;
-      padding: 12px 0;
-    }
-    .section:last-child {
-      border-bottom: none;
-      padding-bottom: 0;
-    }
-    .section:first-child {
-      padding-top: 0;
-    }
-    .row {
-      margin: 4px 0;
-      word-break: break-word;
-    }
-    .big {
-      font-size: 22px;
-      font-weight: 700;
-      color: #ffffff;
-    }
-    button, a.link-btn {
-      background: #000000;
-      color: #ffffff;
-      border: 1px solid #ffffff;
-      padding: 6px 12px;
-      font-family: inherit;
-      font-size: 13px;
-      text-decoration: none;
-      cursor: pointer;
-      display: inline-block;
-      margin-right: 8px;
-      margin-top: 6px;
-    }
-    button:hover, a.link-btn:hover {
-      background: #ffffff;
-      color: #000000;
-    }
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="section">
-      <div class="row">admin: ${data.admin}</div>
-      <div class="row">ban_md5: ${data.ban_md5}</div>
-      <div class="row big">Phien#: ${data["Phien#"]} | Du_Doan: ${data.Du_Doan} (${data.Do_tin_cay})</div>
-      <div class="row">cau_hien_tai: ${data.cau_hien_tai}</div>
-      <div class="row">
-        <button onclick="doReset()">RESET DU LIEU</button>
-        <a class="link-btn" href="/">/ (JSON API)</a>
-        <a class="link-btn" href="/api/predict">/api/predict</a>
-        <a class="link-btn" href="/text">/text</a>
-      </div>
-    </div>
-  </div>
-  <script>
-    async function doReset() {
-      if (!confirm("Reset toan bo lich su va du doan cu?")) return;
-      const resp = await fetch("/api/reset", { method: "POST" });
-      const res = await resp.json();
-      alert(res.message || "Da reset");
-      location.reload();
-    }
-    setTimeout(() => { location.reload(); }, 5000);
-  </script>
-</body>
-</html>`;
-  res.send(html);
-});
-
-app.get("/text", (req, res) => {
-  const data = buildResponseData();
-  res.setHeader("Content-Type", "text/plain; charset=utf-8");
-  res.send(formatTextOutput(data));
+  res.json(latestPayload);
 });
 
 app.get("/api/predict", (req, res) => {
-  res.json(buildResponseData());
+  res.json(latestPayload);
 });
 
-app.get("/api/sessions", (req, res) => {
-  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
-  const recent = sessionArchive.slice(-limit).reverse().map((s) => ({
-    id: s.id,
-    ban_md5: s.md5 || "",
-    ket_qua: toLabel(s.resultTruyenThong),
-    xuc_xac: diceOf(s),
-    diem: pointOf(s),
-  }));
-  res.json({
-    admin: ZEUSS_META.admin,
-    totalCached: sessionArchive.length,
-    sessions: recent,
-  });
-});
-
-app.get("/api/history", (req, res) => {
-  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
-  res.json({
-    admin: ZEUSS_META.admin,
-    algoVersion: ALGO_VERSION,
-    stats: getStats(),
-    history: predictHistory.slice(-limit).reverse(),
-  });
-});
-
-app.all("/api/reset", async (req, res) => {
-  try {
-    const stats = await resetAllData();
-    res.json({
-      success: true,
-      admin: ZEUSS_META.admin,
-      message: `Da reset lich su thanh cong (${ALGO_VERSION}).`,
-      stats,
-    });
-  } catch (e) {
-    res.status(500).json({ success: false, error: e.message });
-  }
-});
-
-app.get("/health", (req, res) => {
-  res.json({
-    status: "ok",
-    admin: ZEUSS_META.admin,
-    algoVersion: ALGO_VERSION,
-    cachedSessions: sessionArchive.length,
-    uptime: Math.round(process.uptime()),
-    timestamp: Date.now(),
-    loi_ket_noi: lastFetchError,
-  });
-});
-
-loadSessionsCache();
-loadHistory();
-
+loadCache();
 app.listen(PORT, HOST, () => {
-  console.log(
-    `[ZeusS MD5 Server] Running on http://${HOST}:${PORT} (${ALGO_VERSION})`
-  );
-  runAutoPredict();
-
-  if (cron && typeof cron.schedule === "function") {
-    cron.schedule("*/6 * * * * *", () => {
-      runAutoPredict();
-    });
-  } else {
-    setInterval(() => {
-      runAutoPredict();
-    }, 6000);
-  }
+  console.log(`[${ALGO_VERSION}] Running on http://${HOST}:${PORT}`);
+  updatePrediction();
+  setInterval(updatePrediction, 5000);
 });
