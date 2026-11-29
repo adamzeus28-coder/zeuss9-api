@@ -1,7 +1,7 @@
 {
   "name": "zeuss9-api",
   "version": "8.1.0",
-  "description": "API & Dashboard Du Doan Tai Xiu MD5 LC79 - ZeusS (@cskhzeuss9)",
+  "description": "API Du Doan Tai Xiu MD5 LC79 - ZeusS (@cskhzeuss9)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
