@@ -24,7 +24,7 @@ const PORT = process.env.PORT || 3000;
 const HOST = "0.0.0.0";
 
 const ADMIN_TAG = process.env.ADMIN_TAG || "@cskhzeuss9";
-const ALGO_VERSION = "v8.3_zeuss_ensemble";
+const ALGO_VERSION = "v8.4_zeuss_anti_whipsaw";
 
 const API_URL =
   process.env.API_URL ||
@@ -165,147 +165,170 @@ async function fetchSessions() {
 }
 
 function runsOf(list) {
-  const valid = list.filter((x) => x && x.resultTruyenThong);
-  if (valid.length === 0) return [];
-  const rs = [];
+  const valid = Array.isArray(list)
+    ? list.filter((x) => x && (x.resultTruyenThong === "TAI" || x.resultTruyenThong === "XIU"))
+    : [];
+  if (!valid.length) return [];
+
+  const runs = [];
   let side = valid[0].resultTruyenThong;
   let len = 1;
   for (let i = 1; i < valid.length; i++) {
     if (valid[i].resultTruyenThong === side) len++;
     else {
-      rs.push({ side, len });
+      runs.push({ side, len });
       side = valid[i].resultTruyenThong;
       len = 1;
     }
   }
-  rs.push({ side, len });
-  return rs;
+  runs.push({ side, len });
+  return runs;
+}
+
+// Kiem tra nhip dao chieu lien tuc (whipsaw) de tranh bi gay 3-4 tay lien tiep
+function countRecentAlternations(sides, maxLookback = 6) {
+  const arr = sides.slice(-maxLookback);
+  let alt = 0;
+  for (let i = 1; i < arr.length; i++) {
+    if (arr[i] !== arr[i - 1]) alt++;
+  }
+  return alt;
 }
 
 function md5MicroSignal(md5Str) {
-  if (!md5Str || !/^[a-fA-F0-9]{32}$/.test(md5Str)) return null;
-  const buf = crypto.createHash("sha256").update(md5Str.toLowerCase()).digest();
+  if (!md5Str || typeof md5Str !== "string") return null;
+  const clean = md5Str.trim().toLowerCase();
+  if (!/^[a-f0-9]{32}$/.test(clean)) return null;
+
+  const digest = crypto.createHash("sha256").update(clean).digest();
   let sum = 0;
-  for (let i = 0; i < 8; i++) sum += buf[i];
-  const side = sum % 2 === 0 ? "TAI" : "XIU";
-  const weight = 0.35 + (sum % 25) / 100; // 0.35 - 0.59 (tin hieu phu)
-  return { side, weight };
+  for (let i = 0; i < 8; i++) sum += digest[i];
+
+  return {
+    side: sum % 2 === 0 ? "TAI" : "XIU",
+    weight: 0.25 + (sum % 20) / 100, // 0.25 - 0.44
+  };
 }
 
-function predictComposite(history) {
-  const valid = history.filter((x) => x && x.resultTruyenThong);
-  const n = valid.length;
-  if (n === 0) {
+function predictAntiWhipsaw(history) {
+  const valid = Array.isArray(history)
+    ? history.filter((x) => x && (x.resultTruyenThong === "TAI" || x.resultTruyenThong === "XIU"))
+    : [];
+
+  if (!valid.length) {
     return {
       Du_Doan: "Tài",
-      Do_tin_cay: "50%",
+      Do_tin_cay: "52%",
       cau_hien_tai: "Dang nap lich su",
     };
   }
 
-  const cur = valid[n - 1];
-  const curSide = cur.resultTruyenThong;
-  const oppSide = opp(curSide);
+  const n = valid.length;
+  const last = valid[n - 1];
+  const cur = last.resultTruyenThong;
+  const rev = opp(cur);
 
   let scoreTai = 0;
   let scoreXiu = 0;
   const tags = [];
 
-  const rs = runsOf(valid);
-  const curRun = rs[rs.length - 1] || { side: curSide, len: 1 };
-  const streakLen = curRun.len;
+  const add = (side, pts) => {
+    if (side === "TAI") scoreTai += pts;
+    else scoreXiu += pts;
+  };
 
-  const last10 = valid.slice(-10).map((x) => x.resultTruyenThong);
-  const last20 = valid.slice(-20).map((x) => x.resultTruyenThong);
+  const runs = runsOf(valid);
+  const streakLen = (runs[runs.length - 1] || { len: 1 }).len;
+
+  const sides = valid.map((x) => x.resultTruyenThong);
+  const last8 = sides.slice(-8);
+  const last10 = sides.slice(-10);
+  const last20 = sides.slice(-20);
 
   let flips10 = 0;
   for (let i = 1; i < last10.length; i++) {
     if (last10[i] !== last10[i - 1]) flips10++;
   }
 
+  const alt8 = countRecentAlternations(last8, 8);
+  const isWhipsawZone = alt8 >= 6 && streakLen <= 2;
+
   const tai10 = last10.filter((x) => x === "TAI").length;
   const xiu10 = last10.length - tai10;
   const tai20 = last20.filter((x) => x === "TAI").length;
   const xiu20 = last20.length - tai20;
+  const diff10 = Math.abs(tai10 - xiu10);
 
-  // 1. Cau bam (trong so 1.4)
-  if (flips10 >= 6) {
-    const w = 1.1 + (flips10 - 6) * 0.15;
-    if (curSide === "TAI") scoreTai += w;
-    else scoreXiu += w;
-    tags.push(`Bam ${flips10}/10->${toLabel(curSide)}`);
+  // 1. Khi 10 phien can bang (5T/5X hoac lech <= 2) va dao lien tuc:
+  // Khong duoi theo cau bam 1 chieu nua ma uu tien hoi quy / dao nguoc nhip
+  if (isWhipsawZone && diff10 <= 2) {
+    const antiSide = tai10 > xiu10 ? "XIU" : tai10 < xiu10 ? "TAI" : rev;
+    add(antiSide, 1.35);
+    tags.push(`Chong gay ${alt8}/7 dao->${toLabel(antiSide)}`);
+  } else if (flips10 >= 6 && diff10 >= 2) {
+    // Chi theo bam khi co do lech ro ret de tranh gay lien tiep
+    add(cur, 1.05 + (flips10 - 6) * 0.12);
+    tags.push(`Bam ${flips10}/10->${toLabel(cur)}`);
   }
 
-  // 2. Be bet dai >= 4 (trong so 1.3)
-  if (streakLen >= 4) {
-    const w = 1.15 + Math.min(0.6, (streakLen - 4) * 0.15);
-    if (oppSide === "TAI") scoreTai += w;
-    else scoreXiu += w;
-    tags.push(`Be bet ${toLabel(curSide)} x${streakLen}`);
+  // 2. Be bet dai >= 3 (som hon de khong om bet qua lau)
+  if (streakLen >= 3) {
+    add(rev, 1.15 + Math.min(0.7, (streakLen - 3) * 0.18));
+    tags.push(`Be ${toLabel(cur)} x${streakLen}->${toLabel(rev)}`);
   }
 
-  // 3. Hoi quy can bang 10 & 20 phien (trong so 1.0)
-  const mrSide10 = tai10 >= xiu10 ? "XIU" : "TAI";
-  const mrWeight10 = 0.6 + Math.abs(tai10 - xiu10) * 0.08;
-  if (mrSide10 === "TAI") scoreTai += mrWeight10;
-  else scoreXiu += mrWeight10;
+  // 3. Hoi quy can bang 10 & 20 phien
+  const mr10Side = tai10 >= xiu10 ? "XIU" : "TAI";
+  add(mr10Side, 0.55 + diff10 * 0.1);
 
-  const mrSide20 = tai20 >= xiu20 ? "XIU" : "TAI";
-  const mrWeight20 = 0.35 + Math.abs(tai20 - xiu20) * 0.04;
-  if (mrSide20 === "TAI") scoreTai += mrWeight20;
-  else scoreXiu += mrWeight20;
+  const mr20Side = tai20 >= xiu20 ? "XIU" : "TAI";
+  add(mr20Side, 0.35 + Math.abs(tai20 - xiu20) * 0.04);
 
   tags.push(`10P:${tai10}T/${xiu10}X`);
 
-  // 4. Doi sanh mau 3 run trong lich su (trong so 1.35)
-  if (n >= 40 && rs.length >= 4) {
-    const sigMap = {};
+  // 4. Doi sanh mau 3 doan trong lich su
+  if (n >= 40 && runs.length >= 4) {
+    const map = new Map();
     for (let i = 20; i < n; i++) {
-      const sub = valid.slice(0, i);
-      const subRuns = runsOf(sub);
+      const subRuns = runsOf(valid.slice(0, i));
       if (subRuns.length < 3) continue;
       const key = subRuns.slice(-3).map((r) => r.len).join("-");
-      sigMap[key] = sigMap[key] || { tiep: 0, be: 0 };
-      if (valid[i].resultTruyenThong === valid[i - 1].resultTruyenThong) {
-        sigMap[key].tiep++;
-      } else {
-        sigMap[key].be++;
-      }
+      const stat = map.get(key) || { tiep: 0, be: 0 };
+      if (valid[i].resultTruyenThong === valid[i - 1].resultTruyenThong) stat.tiep++;
+      else stat.be++;
+      map.set(key, stat);
     }
-    const curSig = rs.slice(-3).map((r) => r.len).join("-");
-    const stat = sigMap[curSig];
+
+    const curKey = runs.slice(-3).map((r) => r.len).join("-");
+    const stat = map.get(curKey);
     if (stat && stat.tiep + stat.be >= 10) {
       const total = stat.tiep + stat.be;
       const pTiep = stat.tiep / total;
-      if (pTiep >= 0.6) {
-        const w = 0.9 + (pTiep - 0.5) * 1.4;
-        if (curSide === "TAI") scoreTai += w;
-        else scoreXiu += w;
-        tags.push(`Mau ${curSig}->${toLabel(curSide)}`);
+      if (pTiep >= 0.65 && !isWhipsawZone) {
+        add(cur, 0.8 + (pTiep - 0.5) * 1.2);
+        tags.push(`Mau ${curKey}->${toLabel(cur)}`);
       } else if (pTiep <= 0.4) {
-        const w = 0.9 + (0.5 - pTiep) * 1.4;
-        if (oppSide === "TAI") scoreTai += w;
-        else scoreXiu += w;
-        tags.push(`Mau ${curSig}->${toLabel(oppSide)}`);
+        add(rev, 0.85 + (0.5 - pTiep) * 1.3);
+        tags.push(`Mau ${curKey}->${toLabel(rev)}`);
       }
     }
   }
 
-  // 5. Tin hieu phu tu MD5 (trong so nho 0.35 - 0.59)
-  const md5Sig = md5MicroSignal(cur.md5);
-  if (md5Sig) {
-    if (md5Sig.side === "TAI") scoreTai += md5Sig.weight;
-    else scoreXiu += md5Sig.weight;
+  // 5. Tin hieu phu nhe tu MD5
+  const sig = md5MicroSignal(last.md5);
+  if (sig) {
+    add(sig.side, sig.weight);
   }
 
-  const winner = scoreTai >= scoreXiu ? "TAI" : "XIU";
+  const pick = scoreTai >= scoreXiu ? "TAI" : "XIU";
   const diff = Math.abs(scoreTai - scoreXiu);
-  const sumScore = Math.max(0.1, scoreTai + scoreXiu);
-  const ratio = diff / sumScore;
-  const confidence = Math.min(82, Math.max(54, Math.round(55 + ratio * 48)));
+  const total = Math.max(0.1, scoreTai + scoreXiu);
+  const rawConf = Math.round(54 + (diff / total) * 34);
+  const maxCap = isWhipsawZone ? 64 : 74;
+  const confidence = Math.min(maxCap, Math.max(52, rawConf));
 
   return {
-    Du_Doan: toLabel(winner),
+    Du_Doan: toLabel(pick),
     Do_tin_cay: `${confidence}%`,
     cau_hien_tai: tags.slice(0, 3).join(" | "),
   };
@@ -328,11 +351,11 @@ async function updatePrediction() {
   try {
     const sessions = await fetchSessions();
     const cleaned = sessions.map(normalizeSession).filter(Boolean);
-    if (cleaned.length === 0) return;
+    if (!cleaned.length) return;
 
     const last = cleaned[cleaned.length - 1];
     const nextPhien = last.id + 1;
-    const pred = predictComposite(cleaned);
+    const pred = predictAntiWhipsaw(cleaned);
 
     latestPayload = {
       admin: ADMIN_TAG,
