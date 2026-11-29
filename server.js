@@ -63,7 +63,7 @@ const SESSIONS_CACHE_FILE = path.join(DATA_DIR, "sessions_cache.json");
 const MAX_HISTORY = 2000;
 const VIEW_LIMIT = 50;
 
-const toLabel = (r) => (r === "TAI" ? "tai" : "xiu");
+const toLabel = (r) => (r === "TAI" ? "Tài" : "Xỉu");
 const opp = (r) => (r === "TAI" ? "XIU" : "TAI");
 
 process.on("uncaughtException", (err) =>
@@ -74,7 +74,7 @@ process.on("unhandledRejection", (reason) =>
 );
 
 function extractDiceArray(s) {
-  if (!s) return null;
+  if (!s || typeof s !== "object") return null;
   const raw = s.dices || s.dice || s.xucxac || null;
   if (Array.isArray(raw) && raw.length === 3) {
     const nums = raw.map((x) => Number(x));
@@ -92,11 +92,12 @@ function extractDiceArray(s) {
 }
 
 function normalizeResult(s, diceArr) {
+  if (!s || typeof s !== "object") return "XIU";
   const raw = String(
     s.resultTruyenThong || s.result || s.ketQua || s.kq || ""
   ).toUpperCase();
-  if (raw === "TAI" || raw === "TAI" || raw === "TÀI" || raw === "T") return "TAI";
-  if (raw === "XIU" || raw === "XIU" || raw === "XỈU" || raw === "X") return "XIU";
+  if (raw === "TAI" || raw === "TÀI" || raw === "T") return "TAI";
+  if (raw === "XIU" || raw === "XỈU" || raw === "X") return "XIU";
 
   if (Array.isArray(diceArr) && diceArr.length === 3) {
     const sum = diceArr.reduce((a, b) => a + b, 0);
@@ -110,17 +111,17 @@ function normalizeResult(s, diceArr) {
 }
 
 function normalizeSession(s) {
+  if (!s || typeof s !== "object") return null;
   const id = Number(s.id ?? s.phien ?? s.sessionId ?? s.round);
   if (!Number.isFinite(id) || id <= 0) return null;
   const diceArr = extractDiceArray(s);
-  const resultTruyenThong = normalizeResult(s, diceArr);
-  const md5 = s.md5 || s.hash || s.md5Hash || null;
+  const resultTruyenThong = normalizeResult(s, diceArr) || "XIU";
+  const md5 = s.md5 || s.hash || s.md5Hash || s.ban_md5 || "";
   return {
-    ...s,
     id,
-    dices: diceArr || s.dices || s.dice || null,
+    dices: diceArr || (Array.isArray(s.dices) ? s.dices : null),
     resultTruyenThong,
-    md5,
+    md5: String(md5 || ""),
   };
 }
 
@@ -167,11 +168,13 @@ function mergeSessions(newList) {
   const map = new Map();
   for (const s of sessionArchive) {
     const ns = normalizeSession(s);
-    if (ns) map.set(ns.id, ns);
+    if (ns && ns.resultTruyenThong) map.set(ns.id, ns);
   }
-  for (const s of newList) {
-    const ns = normalizeSession(s);
-    if (ns) map.set(ns.id, ns);
+  if (Array.isArray(newList)) {
+    for (const s of newList) {
+      const ns = normalizeSession(s);
+      if (ns && ns.resultTruyenThong) map.set(ns.id, ns);
+    }
   }
   sessionArchive = Array.from(map.values()).sort((a, b) => a.id - b.id);
   if (sessionArchive.length > MAX_HISTORY) {
@@ -219,19 +222,24 @@ async function fetchSessions() {
     lastFetchError = lastErr ? lastErr.message : String(lastErr);
     await new Promise((r) => setTimeout(r, 1500));
   }
+  if (sessionArchive.length > 0) {
+    return sessionArchive;
+  }
   throw lastErr || new Error("Khong lay duoc du lieu tu API san");
 }
 
 function runsOf(history) {
   if (!Array.isArray(history) || history.length === 0) return [];
+  const valid = history.filter((x) => x && x.resultTruyenThong);
+  if (valid.length === 0) return [];
   const rs = [];
-  let s = history[0].resultTruyenThong;
+  let s = valid[0].resultTruyenThong;
   let l = 1;
-  for (let i = 1; i < history.length; i++) {
-    if (history[i].resultTruyenThong === s) l++;
+  for (let i = 1; i < valid.length; i++) {
+    if (valid[i].resultTruyenThong === s) l++;
     else {
       rs.push({ side: s, len: l });
-      s = history[i].resultTruyenThong;
+      s = valid[i].resultTruyenThong;
       l = 1;
     }
   }
@@ -240,9 +248,12 @@ function runsOf(history) {
 }
 
 function summarizeHistory(history) {
-  const n = history.length;
-  const last10 = history.slice(-10).map((x) => x.resultTruyenThong);
-  const last20 = history.slice(-20).map((x) => x.resultTruyenThong);
+  const valid = Array.isArray(history)
+    ? history.filter((x) => x && x.resultTruyenThong)
+    : [];
+  const n = valid.length;
+  const last10 = valid.slice(-10).map((x) => x.resultTruyenThong);
+  const last20 = valid.slice(-20).map((x) => x.resultTruyenThong);
 
   let flips10 = 0;
   for (let i = 1; i < last10.length; i++) {
@@ -254,7 +265,7 @@ function summarizeHistory(history) {
   const tai20 = last20.filter((x) => x === "TAI").length;
   const xiu20 = last20.length - tai20;
 
-  const rs = runsOf(history);
+  const rs = runsOf(valid);
   const curRun = rs.length > 0 ? rs[rs.length - 1] : { side: "XIU", len: 0 };
 
   return {
@@ -272,7 +283,10 @@ function summarizeHistory(history) {
 }
 
 function analyzeZeussHistory(history) {
-  const n = history.length;
+  const valid = Array.isArray(history)
+    ? history.filter((x) => x && x.resultTruyenThong)
+    : [];
+  const n = valid.length;
   if (n < 15) {
     return {
       pick: "TAI",
@@ -281,12 +295,12 @@ function analyzeZeussHistory(history) {
       khuyenNghi: "QUAN SAT - CHO NHIP",
       shouldBet: false,
       reason: "Can toi thieu 15 phien lich su de phan tich cau & hoi quy",
-      historySummary: summarizeHistory(history),
+      historySummary: summarizeHistory(valid),
     };
   }
 
-  const summary = summarizeHistory(history);
-  const cur = history[n - 1];
+  const summary = summarizeHistory(valid);
+  const cur = valid[n - 1];
   const curRes = cur.resultTruyenThong;
   const oppRes = opp(curRes);
   const rawDices = extractDiceArray(cur) || [2, 4, 5];
@@ -324,13 +338,13 @@ function analyzeZeussHistory(history) {
   if (n >= 60) {
     const sigMap = {};
     for (let i = 30; i < n; i++) {
-      const hh = history.slice(0, i);
+      const hh = valid.slice(0, i);
       const key = runsOf(hh)
         .slice(-3)
         .map((r) => r.len)
         .join(",");
       sigMap[key] = sigMap[key] || { tiep: 0, nguoc: 0 };
-      if (hh[i].resultTruyenThong === hh[i - 1].resultTruyenThong) {
+      if (hh[i] && hh[i - 1] && hh[i].resultTruyenThong === hh[i - 1].resultTruyenThong) {
         sigMap[key].tiep++;
       } else {
         sigMap[key].nguoc++;
@@ -383,7 +397,7 @@ function analyzeZeussHistory(history) {
   const countTai = summary.tai10;
   const skew = Math.abs(countTai - 5);
   const mrPick = countTai >= 5 ? "XIU" : "TAI";
-  const mrSide = countTai >= 5 ? "xiu" : "tai";
+  const mrSide = countTai >= 5 ? "Xỉu" : "Tài";
   return {
     pick: mrPick,
     confidence: Math.min(68, 61 + skew),
@@ -435,7 +449,7 @@ function loadHistory() {
           };
           return;
         }
-        predictHistory = parsed;
+        predictHistory = parsed.filter((h) => h && typeof h === "object");
       } catch (e) {
         predictHistory = [];
       }
@@ -457,12 +471,22 @@ function saveHistory() {
 }
 
 function settleHistory(list) {
-  const map = new Map(list.map((s) => [s.id, s.resultTruyenThong]));
+  if (!Array.isArray(list)) return;
+  const map = new Map();
+  for (const raw of list) {
+    const s = normalizeSession(raw);
+    if (s && s.resultTruyenThong) {
+      map.set(s.id, s.resultTruyenThong);
+    }
+  }
   let changed = false;
 
   for (const h of predictHistory) {
+    if (!h || typeof h !== "object") continue;
     if (h.Ket_qua === null && map.has(h.Phien)) {
-      h.Ket_qua = map.get(h.Phien);
+      const settledRes = map.get(h.Phien);
+      if (!settledRes) continue;
+      h.Ket_qua = settledRes;
       h.Dung = h.Ket_qua === h.Du_doan;
       changed = true;
 
@@ -508,7 +532,10 @@ function settleHistory(list) {
 }
 
 function bootstrapHistoryIfEmpty(sessions) {
-  if (predictHistory.length > 5 || !sessions || sessions.length < 20) return;
+  const valid = Array.isArray(sessions)
+    ? sessions.map(normalizeSession).filter(Boolean)
+    : [];
+  if (predictHistory.length > 5 || valid.length < 20) return;
 
   predictHistory = [];
   capitalState = {
@@ -519,9 +546,10 @@ function bootstrapHistoryIfEmpty(sessions) {
     netUnits: 0,
   };
 
-  for (let i = 15; i < sessions.length; i++) {
-    const hist = sessions.slice(0, i);
-    const targetSession = sessions[i];
+  for (let i = 15; i < valid.length; i++) {
+    const hist = valid.slice(0, i);
+    const targetSession = valid[i];
+    if (!targetSession || !targetSession.resultTruyenThong) continue;
     const actual = targetSession.resultTruyenThong;
     const decision = analyzeZeussHistory(hist);
 
@@ -543,6 +571,7 @@ function bootstrapHistoryIfEmpty(sessions) {
 
     const entry = {
       Phien: targetSession.id,
+      ban_md5: targetSession.md5 || "",
       Du_doan: decision.pick,
       Ket_qua: actual,
       Dung: decision.pick === actual,
@@ -589,7 +618,7 @@ function bootstrapHistoryIfEmpty(sessions) {
 }
 
 function getStats() {
-  const settled = predictHistory.filter((h) => h.Dung !== null);
+  const settled = predictHistory.filter((h) => h && h.Dung !== null);
   const betSettled = settled.filter(
     (h) =>
       h.Nen_danh === true ||
@@ -640,7 +669,7 @@ function getStats() {
 
 function getHistoryList() {
   return predictHistory
-    .filter((h) => h.Dung !== null)
+    .filter((h) => h && h.Dung !== null)
     .slice(-VIEW_LIMIT)
     .reverse()
     .map((h) => {
@@ -681,14 +710,21 @@ async function runAutoPredict() {
   if (isPredicting) return;
   isPredicting = true;
   try {
-    const sessions = await fetchSessions();
+    const rawSessions = await fetchSessions();
+    const sessions = Array.isArray(rawSessions)
+      ? rawSessions.map(normalizeSession).filter(Boolean)
+      : [];
+    if (sessions.length === 0) {
+      throw new Error("Danh sach phien rong");
+    }
+
     bootstrapHistoryIfEmpty(sessions);
     settleHistory(sessions);
 
     const curSession = sessions[sessions.length - 1];
     const nextSessionId = curSession.id + 1;
 
-    let entry = predictHistory.find((h) => h.Phien === nextSessionId);
+    let entry = predictHistory.find((h) => h && h.Phien === nextSessionId);
     if (!entry) {
       const decision = analyzeZeussHistory(sessions);
 
@@ -709,6 +745,7 @@ async function runAutoPredict() {
 
       entry = {
         Phien: nextSessionId,
+        ban_md5: curSession.md5 || "",
         Du_doan: decision.pick,
         Ket_qua: null,
         Dung: null,
@@ -724,6 +761,8 @@ async function runAutoPredict() {
       };
       predictHistory.push(entry);
       saveHistory();
+    } else if (!entry.ban_md5 && curSession.md5) {
+      entry.ban_md5 = curSession.md5;
     }
 
     latestState = {
@@ -740,15 +779,20 @@ async function runAutoPredict() {
 }
 
 function buildResponseData() {
-  if (!latestState) {
+  if (!latestState || !latestState.cur || !latestState.entry) {
     return {
+      admin: ZEUSS_META.admin,
+      ban_md5: "",
+      "Phien#": 0,
+      Du_Doan: "Đang phân tích",
+      Do_tin_cay: "0%",
+      cau_hien_tai: "Đang nạp lịch sử",
       Brand: ZEUSS_META,
       Phien: 0,
       ket_qua: "dang tai...",
       Xuc_xac: "?-?-?",
       Phien_hien_tai: 0,
       Du_doan: "dang phan tich...",
-      Do_tin_cay: "0%",
       The_cau: "Dang nap lich su...",
       Khuyen_nghi: "QUAN SAT - CHO NHIP",
       Thong_ke: {
@@ -768,16 +812,23 @@ function buildResponseData() {
 
   const { cur, entry, summary } = latestState;
   const stats = getStats();
+  const duDoanLabel = toLabel(entry.Du_doan);
+  const tinCayLabel = `${entry.Do_tin_cay}%`;
 
   return {
+    admin: ZEUSS_META.admin,
+    ban_md5: entry.ban_md5 || cur.md5 || "",
+    "Phien#": entry.Phien,
+    Du_Doan: duDoanLabel,
+    Do_tin_cay: tinCayLabel,
+    cau_hien_tai: entry.The_cau || "Dang phan tich",
     Brand: ZEUSS_META,
     Phien: cur.id,
     ket_qua: toLabel(cur.resultTruyenThong),
     Xuc_xac: diceOf(cur),
     Diem: pointOf(cur),
     Phien_hien_tai: entry.Phien,
-    Du_doan: toLabel(entry.Du_doan),
-    Do_tin_cay: `${entry.Do_tin_cay}%`,
+    Du_doan: duDoanLabel,
     The_cau: entry.The_cau || "Dang phan tich",
     Khuyen_nghi: entry.Khuyen_nghi || "QUAN SAT",
     Nen_danh: entry.Nen_danh,
@@ -812,26 +863,24 @@ function buildResponseData() {
 
 function formatTextOutput(data) {
   const lines = [
-    `Brand: ${ZEUSS_META.brand} (${ZEUSS_META.admin})`,
-    `Phien: ${data.Phien}`,
-    `ket_qua: ${data.ket_qua}`,
-    `Xuc_xac: ${data.Xuc_xac} (${data.Diem || 0}d)`,
-    `Phien_hien_tai: ${data.Phien_hien_tai}`,
-    `Du_doan: ${data.Du_doan}`,
+    `admin: ${data.admin}`,
+    `ban_md5: ${data.ban_md5}`,
+    `Phien#: ${data["Phien#"]}`,
+    `Du_Doan: ${data.Du_Doan}`,
     `Do_tin_cay: ${data.Do_tin_cay}`,
-    `The_cau: ${data.The_cau}`,
-    `Khuyen_nghi: ${data.Khuyen_nghi}`,
-    `Von_khuyen_nghi: ${data.Ky_luat_von ? data.Ky_luat_von.Tay_hien_tai : "Tay 1"} (Max 2 tay cat lo)`,
-    `Thong_ke_thuc_te: Ti_le_thang=${data.Thong_ke.Ti_le_thang_thuc_te} | Max_thang=${data.Thong_ke.Chuoi_thang_cao_nhat} | Max_thua=2 | So_tay=${data.Thong_ke.So_tay_vao_lenh} | Lai_lo=${data.Thong_ke.Lai_lo_don_vi || "0u"}`,
-    "Lich_su:",
-    ...(data.Lich_su && data.Lich_su.length > 0
-      ? data.Lich_su.map((s) => `  - ${s}`)
-      : ["  - Chua co"]),
+    `cau_hien_tai: ${data.cau_hien_tai}`,
+    `Phien_vua_xo: ${data.Phien} | ket_qua: ${data.ket_qua} | Xuc_xac: ${data.Xuc_xac} (${data.Diem || 0}d)`,
+    `Khuyen_nghi: ${data.Khuyen_nghi} | Von: ${data.Ky_luat_von ? data.Ky_luat_von.Tay_hien_tai : "Tay 1"}`,
+    `Thong_ke: Ti_le_thang=${data.Thong_ke.Ti_le_thang_thuc_te} | Max_thang=${data.Thong_ke.Chuoi_thang_cao_nhat} | Max_thua=2 | Lai_lo=${data.Thong_ke.Lai_lo_don_vi || "0u"}`,
   ];
   return lines.join("\n");
 }
 
 app.get("/", (req, res) => {
+  res.json(buildResponseData());
+});
+
+app.get("/dashboard", (req, res) => {
   const data = buildResponseData();
   const html = `<!DOCTYPE html>
 <html lang="vi" translate="no">
@@ -894,88 +943,30 @@ app.get("/", (req, res) => {
       background: #ffffff;
       color: #000000;
     }
-    .log-box {
-      max-height: 300px;
-      overflow-y: auto;
-      background: #000000;
-      border: 1px solid #ffffff;
-      padding: 10px;
-      margin-top: 8px;
-    }
-    .log-line {
-      padding: 4px 0;
-      border-bottom: 1px solid #333333;
-    }
-    .log-line:last-child {
-      border-bottom: none;
-    }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="section">
-      <div class="row"><strong>ZEUSS MD5 LC79</strong> | Admin: ${ZEUSS_META.admin} | Version: ${ALGO_VERSION}</div>
-      <div class="row">Que quan: ${ZEUSS_META.hometown} | Dia chi: ${ZEUSS_META.address}</div>
+      <div class="row">admin: ${data.admin}</div>
+      <div class="row">ban_md5: ${data.ban_md5}</div>
+      <div class="row big">Phien#: ${data["Phien#"]} | Du_Doan: ${data.Du_Doan} (${data.Do_tin_cay})</div>
+      <div class="row">cau_hien_tai: ${data.cau_hien_tai}</div>
       <div class="row">
         <button onclick="doReset()">RESET DU LIEU</button>
+        <a class="link-btn" href="/">/ (JSON API)</a>
         <a class="link-btn" href="/api/predict">/api/predict</a>
-        <a class="link-btn" href="/api/sessions">/api/sessions</a>
         <a class="link-btn" href="/text">/text</a>
       </div>
     </div>
-
-    <div class="section">
-      <div class="row">Phien ke tiep: #${data.Phien_hien_tai}</div>
-      <div class="row big">Du doan: ${String(data.Du_doan).toUpperCase()} (${data.Do_tin_cay})</div>
-      <div class="row">The cau: ${data.The_cau}</div>
-      <div class="row">Khuyen nghi: ${data.Khuyen_nghi}</div>
-      <div class="row">Ky luat von: ${data.Ky_luat_von ? data.Ky_luat_von.Tay_hien_tai : "Tay 1"} (Max 2 tay cat lo) | Lai/lo: ${data.Thong_ke.Lai_lo_don_vi || "0u"}</div>
-      ${data.Phan_tich_lich_su ? `<div class="row">Lich su: ${data.Phan_tich_lich_su.Tong_phien_luu} phien | Chuoi: ${data.Phan_tich_lich_su.Chuoi_hien_tai} | 10P: ${data.Phan_tich_lich_su.Ty_le_10_phien} | 20P: ${data.Phan_tich_lich_su.Ty_le_20_phien} | Dao: ${data.Phan_tich_lich_su.Dao_chieu_10_phien}</div>` : ""}
-      ${data.Ly_do ? `<div class="row">Ly do: ${data.Ly_do}</div>` : ""}
-    </div>
-
-    <div class="section">
-      <div class="row">Phien vua xo: #${data.Phien}</div>
-      <div class="row">Ket qua: ${String(data.ket_qua).toUpperCase()} (${data.Diem || 0}d) | Xuc xac: ${data.Xuc_xac}</div>
-      ${data.Loi_ket_noi ? `<div class="row">Loi ket noi: ${data.Loi_ket_noi}</div>` : ""}
-    </div>
-
-    <div class="section">
-      <div class="row">Ty le thang lenh: ${data.Thong_ke.Ti_le_thang_thuc_te} | So tay vao lenh: ${data.Thong_ke.So_tay_vao_lenh}</div>
-      <div class="row">Chuoi thang cao nhat: ${data.Thong_ke.Chuoi_thang_cao_nhat} tay | Chuoi thua toi da: 2 tay</div>
-    </div>
-
-    <div class="section">
-      <div class="row"><strong>Lich su (${data.Lich_su.length}):</strong></div>
-      <div class="log-box">
-        ${
-          data.Lich_su.length > 0
-            ? data.Lich_su.map((item) => `<div class="log-line">${item}</div>`).join("")
-            : `<div class="log-line">Chua co du lieu</div>`
-        }
-      </div>
-    </div>
-
-    <div class="section">
-      <div class="row">
-        <a class="link-btn" href="${ZEUSS_META.channels.shareToolFree}" target="_blank">Share Tool Free</a>
-        <a class="link-btn" href="${ZEUSS_META.channels.chatChannel}" target="_blank">Kenh Chat</a>
-        <a class="link-btn" href="${ZEUSS_META.channels.notifyChannel}" target="_blank">Kenh Thong Bao</a>
-      </div>
-    </div>
   </div>
-
   <script>
     async function doReset() {
       if (!confirm("Reset toan bo lich su va du doan cu?")) return;
-      try {
-        const resp = await fetch("/api/reset", { method: "POST" });
-        const res = await resp.json();
-        alert(res.message || "Da reset");
-        location.reload();
-      } catch (e) {
-        alert("Loi reset: " + e.message);
-      }
+      const resp = await fetch("/api/reset", { method: "POST" });
+      const res = await resp.json();
+      alert(res.message || "Da reset");
+      location.reload();
     }
     setTimeout(() => { location.reload(); }, 5000);
   </script>
@@ -998,13 +989,13 @@ app.get("/api/sessions", (req, res) => {
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
   const recent = sessionArchive.slice(-limit).reverse().map((s) => ({
     id: s.id,
+    ban_md5: s.md5 || "",
     ket_qua: toLabel(s.resultTruyenThong),
     xuc_xac: diceOf(s),
     diem: pointOf(s),
-    md5: s.md5 || null,
   }));
   res.json({
-    brand: ZEUSS_META,
+    admin: ZEUSS_META.admin,
     totalCached: sessionArchive.length,
     sessions: recent,
   });
@@ -1013,7 +1004,7 @@ app.get("/api/sessions", (req, res) => {
 app.get("/api/history", (req, res) => {
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
   res.json({
-    brand: ZEUSS_META,
+    admin: ZEUSS_META.admin,
     algoVersion: ALGO_VERSION,
     stats: getStats(),
     history: predictHistory.slice(-limit).reverse(),
@@ -1025,6 +1016,7 @@ app.all("/api/reset", async (req, res) => {
     const stats = await resetAllData();
     res.json({
       success: true,
+      admin: ZEUSS_META.admin,
       message: `Da reset lich su thanh cong (${ALGO_VERSION}).`,
       stats,
     });
@@ -1036,7 +1028,7 @@ app.all("/api/reset", async (req, res) => {
 app.get("/health", (req, res) => {
   res.json({
     status: "ok",
-    brand: ZEUSS_META.brand,
+    admin: ZEUSS_META.admin,
     algoVersion: ALGO_VERSION,
     cachedSessions: sessionArchive.length,
     uptime: Math.round(process.uptime()),
@@ -1049,7 +1041,9 @@ loadSessionsCache();
 loadHistory();
 
 app.listen(PORT, HOST, () => {
-  console.log(`[ZeusS MD5 Server] Running on http://${HOST}:${PORT} (${ALGO_VERSION})`);
+  console.log(
+    `[ZeusS MD5 Server] Running on http://${HOST}:${PORT} (${ALGO_VERSION})`
+  );
   runAutoPredict();
 
   if (cron && typeof cron.schedule === "function") {
